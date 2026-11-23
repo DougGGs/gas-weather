@@ -3,8 +3,12 @@
     python run.py data        # download/update EIA + weather, build feature table
     python run.py weights     # show hand / prior / fitted city weights side by side
     python run.py backtest    # walk-forward backtest (all weighting modes), charts, SHAP
-    python run.py nowcast     # predict the unreported week(s)
-    python run.py all         # data, backtest, nowcast
+    python run.py regional    # regional models + national/regional blend (production estimate)
+    python run.py nowcast     # predict the unreported week(s); logged to outputs/nowcast_log.csv
+    python run.py ensemble    # range for upcoming weeks from GFS + ECMWF ensemble members
+    python run.py check       # compare logged nowcasts with EIA actuals once published
+    python run.py markets     # report-day market reaction to the storage surprise
+    python run.py all         # data, backtest, regional, nowcast, markets
 Add --refresh to re-download everything from scratch.
 """
 import argparse
@@ -14,7 +18,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from nowcast import config, data_eia, data_grid, data_weather, features, models, weights
+from nowcast import (config, data_eia, data_grid, data_supply, data_weather, features,
+                     live, models, weights)
 
 TABLE = config.DATA_PROC / "weekly_table.parquet"
 WEIGHT_MODES = ["hand", "prior", "fitted"]
@@ -26,7 +31,9 @@ def cmd_data(refresh: bool):
     print(f"EIA storage: {storage.index.min().date()} -> {storage.index.max().date()} ({len(storage)} weeks)")
     wx = features.weekly_weather(data_weather.load_all(refresh))
     grid = data_grid.load_weekly(refresh)
-    table = features.build_table(storage, hh, wx, grid)
+    nuclear = data_supply.nuclear_weekly(refresh)
+    rigs = data_supply.gas_rigs_weekly(refresh)
+    table = features.build_table(storage, hh, wx, grid, nuclear, rigs)
     table.to_parquet(TABLE)
     print(f"Feature table: {table.shape[0]} weeks x {len(features.feature_columns(table))} features -> {TABLE}")
 
@@ -98,8 +105,42 @@ def cmd_backtest():
     fig.tight_layout()
     fig.savefig(config.OUTPUTS / "backtest_recent.png", dpi=130)
 
+    _feature_ablation(df, bt)
     _shap_summary(_weighted(df)[0])
     print(f"\nSaved predictions, scores and charts to {config.OUTPUTS}")
+
+
+ABLATION_GROUPS = ["grid", "rigs", "nuclear", "gridreg"]
+
+
+def _feature_ablation(df: pd.DataFrame, base_bt: pd.DataFrame):
+    """Does each feature group earn its place? Groups in the model are re-run
+    without it; groups dropped in config are re-run with it added back. Tested
+    week by week (Diebold-Mariano)."""
+    print(f"\nFeature groups (xgb_on_ridge, {config.WEIGHT_MODE} weights): "
+          "effect = MAE without the group - MAE with it (positive = group helps)")
+    base_err = base_bt["xgb_on_ridge"] - base_bt["actual"]
+    default = tuple(config.EXCLUDED_FEATURE_GROUPS)
+    summer = ~base_bt.index.month.isin([11, 12, 1, 2, 3])
+    rows = []
+    for group in ABLATION_GROUPS:
+        in_model = group not in default
+        exclude = (*default, group) if in_model else tuple(g for g in default if g != group)
+        bt = models.walk_forward(df, kinds=["xgb_on_ridge"], weight_mode=config.WEIGHT_MODE,
+                                 exclude=exclude)
+        if group == "grid":  # residuals for forward weeks that lack grid data
+            bt.to_csv(config.OUTPUTS / "backtest_predictions_nogrid.csv")
+        err = bt["xgb_on_ridge"] - bt["actual"]
+        e_without, e_with = (err, base_err) if in_model else (base_err, err)
+        res = models.dm_test(e_without, e_with)
+        rows.append({"group": group, "status": "in model" if in_model else "dropped",
+                     "MAE without": e_without.abs().mean(), "MAE with": e_with.abs().mean(),
+                     "effect": res["mae_gain"], "p": res["p"],
+                     "effect summer": e_without[summer].abs().mean() - e_with[summer].abs().mean(),
+                     "effect winter": e_without[~summer].abs().mean() - e_with[~summer].abs().mean()})
+    t = pd.DataFrame(rows).set_index("group").round(3)
+    t.to_csv(config.OUTPUTS / "feature_ablation.csv")
+    print(t.to_string())
 
 
 def _shap_summary(df: pd.DataFrame):
@@ -114,54 +155,132 @@ def _shap_summary(df: pd.DataFrame):
     plt.close("all")
 
 
+NOWCAST_LOG = config.OUTPUTS / "nowcast_log.csv"
+COMBINED_BT = config.OUTPUTS / "backtest_combined.csv"
+
+
+def _blend(table: pd.DataFrame, kinds=("xgb_on_ridge",)):
+    from nowcast import regional
+    w = weights.get_weights(config.WEIGHT_MODE, train=table[table["target"].notna()])
+    return regional.Blend(table, *w, data_eia.load_regional_storage(), kinds=kinds)
+
+
 def cmd_nowcast():
-    df, _ = _weighted(_load_table())
-    lab = df[df["target"].notna()]
+    table = _load_table()
     # Only full Sat-Fri weeks: a partial week's degree-day sums aren't comparable.
-    todo = df[df["target"].isna() & (df["wx_days"] == 7)].copy()
-    if todo.empty:
+    weeks = table.index[table["target"].isna() & (table["wx_days"] == 7)]
+    if weeks.empty:
         print("Nothing to nowcast: every complete week with weather data is already reported.")
         return
-    fitted = {k: models.Model(k).fit(lab) for k in models.MODEL_KINDS}
-    rows = []
-    prev = None  # (feature row, predicted change) for the previous unreported week
-    for wk in todo.index:
-        x = todo.loc[[wk]].copy()
-        # A week beyond the next EIA report needs last week's storage figures,
-        # which aren't out yet: roll them forward using our own nowcast.
-        if prev is not None and pd.isna(x["chg_lag1"].iloc[0]):
-            px, pchg = prev
-            x["chg_lag2"] = px["chg_lag1"].iloc[0]
-            x["chg_lag1"] = pchg
-            x["chg_lag1_vs_norm"] = pchg - px["chg_seasonal_norm"].iloc[0]
-            x["storage_lag1"] = px["storage_lag1"].iloc[0] + pchg
-            x["storage_vs_5yr_lag1"] = (px["storage_vs_5yr_lag1"].iloc[0]
-                                        + pchg - px["chg_seasonal_norm"].iloc[0])
-        preds = {k: float(m.predict(x)[0]) for k, m in fitted.items()}
-        prev = (x, preds["xgb_on_ridge"])
-        rows.append({"week_ending": wk.date(), "weather_days": int(x["wx_days"].iloc[0]),
-                     "forecast_days": int(x["wx_fcst_days"].iloc[0]), **preds})
-    out = pd.DataFrame(rows).set_index("week_ending").round(1)
+    blend = _blend(table, kinds=models.MODEL_KINDS)
+    preds = blend.predict(table, weeks)
+    preds.insert(0, "weather_days", table.loc[weeks, "wx_days"].astype(int))
+    preds.insert(1, "forecast_days", table.loc[weeks, "wx_fcst_days"].astype(int))
+    out = preds.round(1)
+    out.index = out.index.date
+    out.index.name = "week_ending"
     out.to_csv(config.OUTPUTS / "nowcast_latest.csv")
+
+    stamp = pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%M UTC")
+    log = out.reset_index().assign(run_time=stamp)
+    if NOWCAST_LOG.exists():
+        log = pd.concat([pd.read_csv(NOWCAST_LOG), log.astype({"week_ending": str})], ignore_index=True)
+    log.to_csv(NOWCAST_LOG, index=False)
+
+    lab = table[table["target"].notna()]
     last = lab.index.max()
     print(f"Weights: {config.WEIGHT_MODE}")
     print(f"Last EIA-reported week: {last.date()}  change {lab.loc[last, 'target']:+.0f} Bcf, "
           f"storage {lab.loc[last, 'storage_lag1'] + lab.loc[last, 'target']:.0f} Bcf")
-    print("\nPredicted weekly storage change (Bcf; negative = withdrawal):")
-    print(out.to_string())
-    print("\nforecast_days > 0 means part of that week's weather is a forecast, not an observation.")
+    show = ["weather_days", "forecast_days", "grid_model", "seasonal_naive", "national",
+            "regions_sum", "combined"]
+    print("\nPredicted weekly storage change (Bcf; negative = withdrawal). "
+          "'combined' = production estimate (average of national and sum of regions):")
+    print(out[show].to_string())
+    print("\nBy region:")
+    print(out.filter(like="region_").rename(columns=lambda c: c.removeprefix("region_")).to_string())
+    print("\nforecast_days > 0: part of that week's weather is a forecast. grid_model False: the week's "
+          "grid data isn't complete, so models trained without grid features are used.")
+    print(f"Logged to {NOWCAST_LOG} (use `run.py check` after EIA publishes).")
+
+
+def cmd_check():
+    """Score every logged nowcast whose week EIA has since published."""
+    if not NOWCAST_LOG.exists():
+        raise SystemExit("No nowcast log yet: run `python run.py nowcast` first.")
+    log = pd.read_csv(NOWCAST_LOG, parse_dates=["week_ending"])
+    actual = data_eia.load_storage(refresh=True).diff().rename("actual")
+    log = log.join(actual, on="week_ending")
+    done = log[log["actual"].notna()].copy()
+    if done.empty:
+        print(f"None of the logged weeks is published yet (latest EIA week: {actual.index.max().date()}).")
+        return
+    # Older log rows predate the blend: fall back to the national model there.
+    pred = done["combined"] if "combined" in done else pd.Series(float("nan"), index=done.index)
+    done["prediction"] = pred.fillna(done["xgb_on_ridge"] if "xgb_on_ridge" in done else done["national"])
+    done["error"] = done["prediction"] - done["actual"]
+    cols = ["run_time", "week_ending", "forecast_days", "prediction", "seasonal_naive", "actual", "error"]
+    print("Logged nowcasts vs EIA actuals (Bcf; error = prediction - actual):")
+    print(done[cols].round(1).to_string(index=False))
+    print(f"\nMean absolute error over {len(done)} logged predictions: {done['error'].abs().mean():.1f} Bcf "
+          "(backtest average ~11.5)")
+
+
+def cmd_ensemble():
+    from nowcast import ensemble
+    if not COMBINED_BT.exists():
+        raise SystemExit("Run `python run.py backtest` and `python run.py regional` first "
+                         "(the model-error range comes from them).")
+    nogrid = config.OUTPUTS / "backtest_predictions_nogrid.csv"
+    table = _load_table()
+    print("Fitting national + regional models ...")
+    blend = _blend(table)
+    print("Ensemble weather forecasts:")
+    out = ensemble.run(table, blend, COMBINED_BT, "combined", nogrid if nogrid.exists() else None)
+    show = out[out["ensemble"] == "all"].set_index("week_ending").drop(columns=["run_time", "ensemble"])
+    print("\nPredicted storage change per week, all members pooled (Bcf; negative = withdrawal):")
+    print("  weather_p10..p90: range from weather uncertainty alone")
+    print("  total_p10..p90:   adding the model's own typical errors for that time of year\n")
+    print(show.to_string())
+    by_ens = out[out["ensemble"] != "all"].pivot(index="week_ending", columns="ensemble", values="mean")
+    print("\nMean by ensemble (a gap between the two is itself a sign of uncertainty):")
+    print(by_ens.to_string())
+    rev = ensemble.revisions()
+    if not rev.empty:
+        print("\nRevision since the previous logged run:")
+        print(rev.to_string())
+    print(f"\nLogged to {ensemble.LOG}")
+
+
+def cmd_regional():
+    from nowcast import regional
+    bt_path = config.OUTPUTS / "backtest_predictions.csv"
+    if not bt_path.exists():
+        raise SystemExit("Run `python run.py backtest` first (the national model to compare with).")
+    df = _load_table()
+    print("Regional models (EIA-based prior weights, walk-forward):")
+    national_bt = pd.read_csv(bt_path, index_col=0, parse_dates=True)
+    table, tests, weekly = regional.backtest(df, data_eia.load_regional_storage(), national_bt)
+    table.to_csv(config.OUTPUTS / "regional_scores.csv")
+    weekly.to_csv(COMBINED_BT)
+    print("\nMAE in Bcf (regions: model vs that region's 5-year-average benchmark):")
+    print(table.to_string())
+    print("\nAgainst the national model alone (mae_gain > 0 = better than national):")
+    print(tests.to_string())
+    print(f"\nWeekly predictions saved to {COMBINED_BT}")
 
 
 def cmd_markets():
     from nowcast import markets
-    path = config.OUTPUTS / "backtest_predictions.csv"
+    path = COMBINED_BT if COMBINED_BT.exists() else config.OUTPUTS / "backtest_predictions.csv"
+    col = "combined" if path == COMBINED_BT else "xgb_on_ridge"
     if not path.exists():
-        raise SystemExit("Run `python run.py backtest` first.")
+        raise SystemExit("Run `python run.py backtest` (and `regional`) first.")
     bt = pd.read_csv(path, index_col=0, parse_dates=True)
-    res, ev = markets.event_study(bt, _load_table(), markets.load_prices())
+    res, ev = markets.event_study(bt, _load_table(), markets.load_prices(), model=col)
     res.to_csv(config.OUTPUTS / "market_reaction.csv")
     ev.to_csv(config.OUTPUTS / "market_events.csv")
-    print(f"Report-day reaction to the storage surprise (actual - our nowcast), "
+    print(f"Report-day reaction to the storage surprise (actual - our {col} nowcast), "
           f"{ev.index.min().date()} -> {ev.index.max().date()}")
     print("pct_per_10bcf: % move per 10 Bcf more gas than expected (stocks are relative to SPY)")
     print("t: |t| > 2 is roughly significant.  naive_*: same test with actual - 5yr avg.")
@@ -180,7 +299,8 @@ def cmd_markets():
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["data", "weights", "backtest", "nowcast", "markets", "all"])
+    ap.add_argument("cmd", choices=["data", "weights", "backtest", "regional", "nowcast", "ensemble",
+                                    "check", "markets", "all"])
     ap.add_argument("--refresh", action="store_true")
     a = ap.parse_args()
     if a.cmd in ("data", "all"):
@@ -189,7 +309,13 @@ if __name__ == "__main__":
         cmd_weights()
     if a.cmd in ("backtest", "all"):
         cmd_backtest()
+    if a.cmd in ("regional", "all"):
+        cmd_regional()
     if a.cmd in ("nowcast", "all"):
         cmd_nowcast()
     if a.cmd in ("markets", "all"):
         cmd_markets()
+    if a.cmd == "ensemble":
+        cmd_ensemble()
+    if a.cmd == "check":
+        cmd_check()

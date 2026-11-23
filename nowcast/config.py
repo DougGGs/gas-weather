@@ -60,6 +60,9 @@ CITY_LEVEL_FEATURES = True
 # Add EIA-930 power-sector features (gas burn, wind/solar/coal output, load).
 # Available from July 2018; earlier weeks are left missing for XGBoost.
 USE_GRID_FEATURES = True
+# Feature groups tried and dropped: no measurable gain in the backtest (see
+# README "Tried and dropped"). Data is still built so `backtest` can re-test them.
+EXCLUDED_FEATURE_GROUPS = ("nuclear", "gridreg")
 
 # --- Modelling ----------------------------------------------------------------
 BACKTEST_START = "2016-01-01"

@@ -39,3 +39,22 @@ def load_henry_hub_weekly(refresh: bool = False) -> pd.Series:
     w = d.resample("W-FRI").mean()
     w.name = "henry_hub"
     return w
+
+
+# EIA's five storage regions (same names as config.CITIES regions).
+REGIONAL_STORAGE_URL = "https://www.eia.gov/dnav/ng/hist_xls/NW2_EPG0_SWO_{code}_BCFw.xls"
+REGION_CODES = ["R31", "R32", "R33", "R34", "R35"]
+
+
+def load_regional_storage(refresh: bool = False) -> pd.DataFrame:
+    """Working gas in storage by EIA region (Bcf), one column per region."""
+    cols = {}
+    for code in REGION_CODES:
+        path = _download(REGIONAL_STORAGE_URL.format(code=code), f"eia_storage_{code}.xls", refresh)
+        d = pd.read_excel(path, sheet_name="Data 1", header=2, engine="calamine")
+        # Column reads e.g. "Weekly South Central Region Natural Gas Working ..."
+        name = " ".join(d.columns[1].split("Weekly ", 1)[1].split("Region", 1)[0].split())
+        d = d.iloc[:, :2].dropna()
+        cols[name] = pd.Series(d.iloc[:, 1].astype(float).to_numpy(),
+                               index=pd.to_datetime(d.iloc[:, 0]))
+    return pd.DataFrame(cols).sort_index()

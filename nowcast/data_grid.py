@@ -29,6 +29,22 @@ GROUPS = {  # output name: substring identifying the generation column(s)
     "solar": "from Solar",
 }
 
+# Gas-fired generation by grid region (balancing-authority codes). These
+# regions behave differently: Texas is air-conditioning + wind heavy, PJM has
+# more coal/nuclear to switch against, California burns gas mostly at dusk.
+# Anything not listed lands in "other" (mostly the Mountain West / Northwest).
+GAS_REGIONS = {
+    "pjm": ["PJM"],
+    "miso": ["MISO"],
+    "ercot": ["ERCO"],
+    "spp": ["SWPP"],
+    "southeast": ["SOCO", "TVA", "DUK", "CPLE", "CPLW", "SCEG", "SC", "LGEE", "AECI", "SEPA", "YAD"],
+    "florida": ["FPL", "FPC", "TEC", "FMPP", "JEA", "SEC", "TAL", "GVL", "HST", "NSB"],
+    "northeast": ["NYIS", "ISNE"],
+    "california": ["CISO", "LDWP", "BANC", "IID", "TIDC"],
+}
+BA_TO_REGION = {ba: reg for reg, bas in GAS_REGIONS.items() for ba in bas}
+
 
 def _halves():
     today = date.today()
@@ -68,14 +84,20 @@ def _daily(path) -> pd.DataFrame:
         return adj or raw
     cols = {k: pick(v) for k, v in GROUPS.items()}
     load = "Demand (MW) (Adjusted)" if "Demand (MW) (Adjusted)" in header else "Demand (MW)"
-    use = ["Data Date", load, *[c for cs in cols.values() for c in cs]]
+    use = ["Balancing Authority", "Data Date", load, *[c for cs in cols.values() for c in cs]]
     d = pd.read_csv(path, usecols=use, thousands=",", low_memory=False)
     d["date"] = pd.to_datetime(d["Data Date"], format="%m/%d/%Y")
-    out = pd.DataFrame({"load": d[load]})
+    out = pd.DataFrame({"load": pd.to_numeric(d[load], errors="coerce")})
     for k, cs in cols.items():
         out[k] = d[cs].apply(pd.to_numeric, errors="coerce").sum(axis=1, min_count=1)
     out["date"] = d["date"]
     daily = out.groupby("date").sum(min_count=1) / 1000  # MW-hours -> GWh
+    # Gas generation by grid region.
+    region = d["Balancing Authority"].map(BA_TO_REGION).fillna("other")
+    by_reg = (out.assign(region=region).groupby(["date", "region"])["gas"].sum(min_count=1)
+              .unstack("region") / 1000)
+    for reg in [*GAS_REGIONS, "other"]:
+        daily[f"gas_{reg}"] = by_reg[reg] if reg in by_reg else float("nan")
     daily["n_ba_hours"] = d.groupby("date").size()
     return daily
 
@@ -89,5 +111,6 @@ def load_weekly(refresh: bool = False) -> pd.DataFrame:
     daily = daily[daily["n_ba_hours"] >= 0.9 * typical.ffill()]
     wk = daily.drop(columns="n_ba_hours").resample("W-FRI").sum(min_count=1)
     wk["grid_days"] = daily["load"].resample("W-FRI").count()
-    wk.loc[wk["grid_days"] < 7, list(GROUPS) + ["load"]] = float("nan")
+    value_cols = [c for c in wk.columns if c != "grid_days"]
+    wk.loc[wk["grid_days"] < 7, value_cols] = float("nan")
     return wk.add_prefix("grid_").rename(columns={"grid_grid_days": "grid_days"})

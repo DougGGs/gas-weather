@@ -116,12 +116,36 @@ def _grid_features(grid: pd.DataFrame, idx: pd.DatetimeIndex) -> pd.DataFrame:
     out["grid_renew_share"] = (g["grid_wind"] + g["grid_solar"]) / g["grid_load"]
     out["grid_gas_chg"] = g["grid_gas"] - g["grid_gas"].shift(1)
     out["grid_gas_yoy"] = g["grid_gas"] - g["grid_gas"].shift(52)
+    # Gas burn by grid region (Texas, PJM, MISO, ...): named gridreg_* so the
+    # group can be switched on/off on its own.
+    for col in [c for c in g.columns if c.startswith("grid_gas_")]:
+        out["gridreg_" + col.removeprefix("grid_gas_")] = g[col]
     out["grid_days"] = g["grid_days"]
     return out
 
 
+def _supply_features(nuclear: pd.DataFrame | None, rigs: pd.Series | None,
+                     idx: pd.DatetimeIndex) -> pd.DataFrame:
+    """Nuclear outages (observed during week t) and the latest published rig count."""
+    out = pd.DataFrame(index=idx)
+    if nuclear is not None:
+        n = nuclear.reindex(idx)
+        out["nuc_offline"] = n["nuc_offline"]
+        out["nuc_offline_chg"] = n["nuc_offline"] - n["nuc_offline"].shift(1)
+        # Refuelling outages cluster in spring/autumn: compare with a normal week.
+        out["nuc_offline_anom"] = n["nuc_offline"] - _prior_years_mean(n["nuc_offline"])
+        out["nuc_days"] = n["nuc_days"]
+    if rigs is not None:
+        r = rigs.reindex(rigs.index.union(idx)).sort_index().ffill().reindex(idx)
+        out["gas_rigs"] = r
+        out["gas_rigs_chg_26w"] = r - r.shift(26)
+        out["gas_rigs_yoy"] = r - r.shift(52)
+    return out
+
+
 def build_table(storage: pd.Series, henry_hub: pd.Series, wx: pd.DataFrame,
-                grid: pd.DataFrame | None = None) -> pd.DataFrame:
+                grid: pd.DataFrame | None = None, nuclear: pd.DataFrame | None = None,
+                rigs: pd.Series | None = None) -> pd.DataFrame:
     """Weekly table with hand-weighted aggregates (re-weight later with apply_weights)."""
     # Weekly index: every storage week, plus any later weeks we have weather for.
     last = max(storage.index.max(), wx.index[wx["wx_days"] > 0].max())
@@ -129,6 +153,8 @@ def build_table(storage: pd.Series, henry_hub: pd.Series, wx: pd.DataFrame,
     df = wx.reindex(idx).copy()
     if grid is not None:
         df = df.join(_grid_features(grid, idx))
+    if nuclear is not None or rigs is not None:
+        df = df.join(_supply_features(nuclear, rigs, idx))
 
     st = storage.reindex(idx)
     df["target"] = st.diff()
@@ -160,13 +186,28 @@ def build_table(storage: pd.Series, henry_hub: pd.Series, wx: pd.DataFrame,
     return df.iloc[1:]
 
 
-INFO_COLS = ["target", "wx_days", "wx_fcst_days", "grid_days"]
+INFO_COLS = ["target", "wx_days", "wx_fcst_days", "grid_days", "nuc_days"]
+
+# Feature groups that can be switched off (by column-name prefix), for
+# with/without comparisons and for weeks where a group isn't available yet.
+FEATURE_GROUPS = {
+    "grid": ("grid_", "gridreg_"),
+    "gridreg": ("gridreg_",),
+    "nuclear": ("nuc_",),
+    "rigs": ("gas_rigs",),
+}
 
 
-def feature_columns(df: pd.DataFrame) -> list[str]:
+def feature_columns(df: pd.DataFrame, exclude: tuple[str, ...] | None = None) -> list[str]:
+    """Model inputs. `exclude` names FEATURE_GROUPS to leave out; None means the
+    default set in config.EXCLUDED_FEATURE_GROUPS."""
+    if exclude is None:
+        exclude = config.EXCLUDED_FEATURE_GROUPS
     cols = [c for c in df.columns if c not in INFO_COLS]
+    for group in exclude:
+        cols = [c for c in cols if not c.startswith(FEATURE_GROUPS[group])]
     if not config.CITY_LEVEL_FEATURES:
         cols = [c for c in cols if not c.startswith("city_")]
     if not config.USE_GRID_FEATURES:
-        cols = [c for c in cols if not c.startswith("grid_")]
+        cols = [c for c in cols if not c.startswith(FEATURE_GROUPS["grid"])]
     return cols
