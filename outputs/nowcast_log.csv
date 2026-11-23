@@ -1,0 +1,5 @@
+week_ending,weather_days,forecast_days,grid_model,seasonal_naive,ridge,xgb,xgb_on_ridge,run_time,national,region_East,region_Midwest,region_South Central,region_Mountain,region_Pacific,regions_sum,combined
+2026-11-20,7,0,True,-28.8,-8.4,-6.2,-9.7,2026-11-23 16:27 UTC,,,,,,,,
+2026-11-27,7,5,False,-47.6,0.7,-7.1,9.7,2026-11-23 16:27 UTC,,,,,,,,
+2026-11-20,7,0,True,-28.8,-8.4,-3.2,,2026-11-23 17:42 UTC,-2.4,-8.1,-7.2,4.9,0.7,0.3,-9.3,-5.9
+2026-11-27,7,5,False,-47.6,4.2,-4.2,,2026-11-23 17:42 UTC,13.3,3.9,-10.3,10.4,-0.8,1.7,4.9,9.1
