@@ -43,6 +43,8 @@ Raw data is cached in `data/raw/`. Re-running `data` fetches only new data.
 | `nowcast/regional.py` | Per-region storage models and the national/regional blend (production estimate) |
 | `nowcast/markets.py` | Report-day event study: storage surprise vs gas-linked stocks |
 | `run.py` | CLI: `data`, `weights`, `backtest`, `nowcast`, `ensemble`, `check`, `regional`, `markets`, `all` |
+| `scripts/daily.py` | Daily job: `data` → `check` → `nowcast` → `ensemble`, then commits and pushes `outputs/` |
+| `scripts/install_daily_task.ps1` | Registers the daily job in Windows Task Scheduler |
 | `outputs/` | Backtest predictions and scores, charts, SHAP summary, latest nowcast, market study |
 
 ## Features
@@ -173,6 +175,14 @@ These were built, tested and left out of the model because they showed no measur
   - **Total range:** the weather range plus the blend's own backtest errors from the same time of year. Weeks without grid data use the no-grid national model's errors, which is slightly conservative.
   - Every run is appended to `outputs/ensemble_log.csv`, and the command shows the revision since the previous run.
   - Free sources don't keep archives of old ensemble forecasts, so the history for studying revisions against prices builds up from now on.
+
+**Daily automation.** `scripts/daily.py` runs `data`, `check`, `nowcast` and `ensemble` in that order, then commits `outputs/` and pushes.
+- Install it with `powershell -ExecutionPolicy Bypass -File scripts\install_daily_task.ps1 -Time 17:00`. The task is called `GasStorageNowcastDaily`.
+- 17:00 UK time is after EIA's 10:30 ET release, so `check` scores that week's report the same day.
+- If the PC is off or asleep at 17:00, the job runs as soon as it's back on.
+- It only commits on branch `main`, and only files under `outputs/`, so work in progress is never swept into the commit.
+- Each run writes a log to `outputs/daily_YYYY-MM-DD.log`. Logs are not tracked in git.
+- To run it by hand: `.venv\Scripts\python.exe scripts\daily.py`. Add `--no-push` to commit without pushing, or `--no-commit` to skip git entirely.
 
 ## Market linkage (`run.py markets`)
 
