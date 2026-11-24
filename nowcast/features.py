@@ -143,9 +143,21 @@ def _supply_features(nuclear: pd.DataFrame | None, rigs: pd.Series | None,
     return out
 
 
+def _lng_features(lng: pd.DataFrame, idx: pd.DatetimeIndex) -> pd.DataFrame:
+    """LNG cargo capacity leaving US ports (Bcf) in the Thu-Wed week that ends two
+    days before storage week t ends (already indexed to the storage week)."""
+    cap = lng["lng_capacity"].reindex(idx)
+    out = pd.DataFrame(index=idx)
+    out["lng_capacity"] = cap
+    out["lng_capacity_chg"] = cap - cap.shift(1)
+    # Outages / fog closures show up as a dip against the recent run-rate.
+    out["lng_capacity_vs_4w"] = cap - cap.shift(1).rolling(4, min_periods=2).mean()
+    return out
+
+
 def build_table(storage: pd.Series, henry_hub: pd.Series, wx: pd.DataFrame,
                 grid: pd.DataFrame | None = None, nuclear: pd.DataFrame | None = None,
-                rigs: pd.Series | None = None) -> pd.DataFrame:
+                rigs: pd.Series | None = None, lng: pd.DataFrame | None = None) -> pd.DataFrame:
     """Weekly table with hand-weighted aggregates (re-weight later with apply_weights)."""
     # Weekly index: every storage week, plus any later weeks we have weather for.
     last = max(storage.index.max(), wx.index[wx["wx_days"] > 0].max())
@@ -155,6 +167,8 @@ def build_table(storage: pd.Series, henry_hub: pd.Series, wx: pd.DataFrame,
         df = df.join(_grid_features(grid, idx))
     if nuclear is not None or rigs is not None:
         df = df.join(_supply_features(nuclear, rigs, idx))
+    if lng is not None:
+        df = df.join(_lng_features(lng, idx))
 
     st = storage.reindex(idx)
     df["target"] = st.diff()
@@ -195,6 +209,7 @@ FEATURE_GROUPS = {
     "gridreg": ("gridreg_",),
     "nuclear": ("nuc_",),
     "rigs": ("gas_rigs",),
+    "lng": ("lng_",),
 }
 
 

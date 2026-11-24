@@ -18,7 +18,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from nowcast import (config, data_eia, data_grid, data_supply, data_weather, features,
+from nowcast import (config, data_eia, data_grid, data_lng, data_supply, data_weather, features,
                      live, models, weights)
 
 TABLE = config.DATA_PROC / "weekly_table.parquet"
@@ -33,7 +33,8 @@ def cmd_data(refresh: bool):
     grid = data_grid.load_weekly(refresh)
     nuclear = data_supply.nuclear_weekly(refresh)
     rigs = data_supply.gas_rigs_weekly(refresh)
-    table = features.build_table(storage, hh, wx, grid, nuclear, rigs)
+    lng = data_lng.lng_weekly(refresh)
+    table = features.build_table(storage, hh, wx, grid, nuclear, rigs, lng)
     table.to_parquet(TABLE)
     print(f"Feature table: {table.shape[0]} weeks x {len(features.feature_columns(table))} features -> {TABLE}")
 
@@ -70,6 +71,31 @@ def cmd_weights():
     print(t.to_string())
 
 
+def _recent_chart(bt: pd.DataFrame, lines: list[tuple[str, str, str]], title: str, filename: str,
+                  show_naive: bool = True):
+    """Last 3 years: actual vs predictions (first line's errors in the lower panel)."""
+    recent = bt[bt.index >= bt.index.max() - pd.DateOffset(years=3)]
+    fig, ax = plt.subplots(2, 1, figsize=(12, 7), sharex=True, height_ratios=[3, 1])
+    ax[0].plot(recent.index, recent["actual"], color="black", lw=1.8, label="EIA actual")
+    naive = [("seasonal_naive", "5-year average", "#b0b0b0")] if show_naive else []
+    for i, (col, label, color) in enumerate([*lines, *naive]):
+        if col in recent:  # first line is the headline: draw it on top
+            ax[0].plot(recent.index, recent[col], color=color, lw=1.4 if i == 0 else 1.0,
+                       label=label, zorder=3 if i == 0 else 2)
+    ax[0].axhline(0, color="grey", lw=0.5)
+    ax[0].set_ylabel("Weekly storage change (Bcf)")
+    ax[0].legend(frameon=False)
+    ax[0].set_title(f"Out-of-sample weekly storage change: {title}")
+    main, label, color = lines[0]
+    err = recent[main] - recent["actual"]
+    ax[1].bar(recent.index, err, width=5, color=color)
+    ax[1].set_ylabel("Error (Bcf)")
+    ax[1].set_title(f"{label} error, last 3 years (average miss {err.abs().mean():.1f} Bcf)", fontsize=9)
+    fig.tight_layout()
+    fig.savefig(config.OUTPUTS / filename, dpi=130)
+    plt.close(fig)
+
+
 def cmd_backtest():
     df = _load_table()
     print(f"Walk-forward backtest from {config.BACKTEST_START}, refit every {config.REFIT_EVERY_WEEKS} weeks:")
@@ -90,27 +116,15 @@ def cmd_backtest():
     print("\nError in Bcf (lower is better):")
     print(sc.to_string())
 
-    # Chart: last 3 years of actual vs best model and the naive benchmark.
-    recent = bt[bt.index >= bt.index.max() - pd.DateOffset(years=3)]
-    fig, ax = plt.subplots(2, 1, figsize=(12, 7), sharex=True, height_ratios=[3, 1])
-    ax[0].plot(recent.index, recent["actual"], color="black", lw=1.8, label="EIA actual")
-    for kind, color in (("xgb_on_ridge", "#2a6fdb"), ("seasonal_naive", "#b0b0b0")):
-        ax[0].plot(recent.index, recent[kind], color=color, lw=1.2, label=kind)
-    ax[0].axhline(0, color="grey", lw=0.5)
-    ax[0].set_ylabel("Weekly storage change (Bcf)")
-    ax[0].legend(frameon=False)
-    ax[0].set_title(f"Out-of-sample weekly storage change nowcast ({config.WEIGHT_MODE} weights)")
-    ax[1].bar(recent.index, recent["xgb_on_ridge"] - recent["actual"], width=5, color="#2a6fdb")
-    ax[1].set_ylabel("Error (Bcf)")
-    fig.tight_layout()
-    fig.savefig(config.OUTPUTS / "backtest_recent.png", dpi=130)
+    _recent_chart(bt, [("xgb_on_ridge", "national model", "#2a6fdb")],
+                  f"national model only ({config.WEIGHT_MODE} weights)", "backtest_recent_national.png")
 
     _feature_ablation(df, bt)
     _shap_summary(_weighted(df)[0])
     print(f"\nSaved predictions, scores and charts to {config.OUTPUTS}")
 
 
-ABLATION_GROUPS = ["grid", "rigs", "nuclear", "gridreg"]
+ABLATION_GROUPS = ["grid", "lng", "rigs", "nuclear", "gridreg"]
 
 
 def _feature_ablation(df: pd.DataFrame, base_bt: pd.DataFrame):
@@ -267,7 +281,13 @@ def cmd_regional():
     print(table.to_string())
     print("\nAgainst the national model alone (mae_gain > 0 = better than national):")
     print(tests.to_string())
-    print(f"\nWeekly predictions saved to {COMBINED_BT}")
+    weekly["seasonal_naive"] = national_bt["seasonal_naive"]
+    _recent_chart(weekly, [("combined", "production blend", "#2a6fdb"),
+                           ("national", "national model alone", "#e08a2c")],
+                  "production blend (national + regional)", "backtest_recent.png")
+    _recent_chart(weekly, [("combined", "production blend", "#2a6fdb")],
+                  "EIA actual vs production blend", "backtest_recent_blend_only.png", show_naive=False)
+    print(f"\nWeekly predictions saved to {COMBINED_BT}; chart: backtest_recent.png")
 
 
 def cmd_markets():

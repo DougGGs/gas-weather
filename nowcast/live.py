@@ -15,7 +15,7 @@ ROLL_COLS = ["chg_lag2", "chg_lag1", "chg_lag1_vs_norm", "storage_lag1", "storag
 # Slow-moving inputs that don't exist yet for future days: carry the last
 # known value forward (persistence) rather than handing the model a blank.
 PERSIST_COLS = ["nuc_offline", "nuc_offline_anom", "hh_lag1", "hh_chg_4w",
-                "gas_rigs", "gas_rigs_chg_26w", "gas_rigs_yoy"]
+                "gas_rigs", "gas_rigs_chg_26w", "gas_rigs_yoy", "lng_capacity"]
 
 
 def fit_live_models(labelled: pd.DataFrame, kinds=models.MODEL_KINDS) -> dict:

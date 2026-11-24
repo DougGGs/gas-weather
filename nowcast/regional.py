@@ -67,6 +67,7 @@ def backtest(df: pd.DataFrame, reg_storage: pd.DataFrame, national_bt: pd.DataFr
         "national": national_bt["xgb_on_ridge"],
         "regions_sum": sum(bt["xgb_on_ridge"] for bt in preds.values()),
         **{f"region_{r}": bt["xgb_on_ridge"] for r, bt in preds.items()},
+        **{f"actual_{r}": bt["actual"] for r, bt in preds.items()},
     }).dropna()
     weekly["combined"] = NATIONAL_SHARE * weekly["national"] + (1 - NATIONAL_SHARE) * weekly["regions_sum"]
     for name in ("national", "regions_sum", "combined"):

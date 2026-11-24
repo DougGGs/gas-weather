@@ -1,5 +1,6 @@
 group,status,MAE without,MAE with,effect,p,effect summer,effect winter
-grid,in model,12.328,11.781,0.548,0.002,0.564,0.524
-rigs,in model,11.836,11.781,0.056,0.72,-0.117,0.306
-nuclear,dropped,11.781,11.806,-0.025,0.818,0.051,-0.135
-gridreg,dropped,11.781,11.694,0.087,0.408,0.144,0.006
+grid,in model,12.107,11.329,0.778,0.0,0.945,0.535
+lng,in model,11.781,11.329,0.451,0.007,0.462,0.436
+rigs,in model,11.461,11.329,0.131,0.218,0.168,0.077
+nuclear,dropped,11.329,11.463,-0.133,0.183,-0.176,-0.071
+gridreg,dropped,11.329,11.445,-0.116,0.246,-0.084,-0.162
