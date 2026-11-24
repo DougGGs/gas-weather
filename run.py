@@ -4,11 +4,12 @@
     python run.py weights     # show hand / prior / fitted city weights side by side
     python run.py backtest    # walk-forward backtest (all weighting modes), charts, SHAP
     python run.py regional    # regional models + national/regional blend (production estimate)
+    python run.py range       # backtest the range (10/25/50/75/90%) around the production estimate
     python run.py nowcast     # predict the unreported week(s); logged to outputs/nowcast_log.csv
     python run.py ensemble    # range for upcoming weeks from GFS + ECMWF ensemble members
     python run.py check       # compare logged nowcasts with EIA actuals once published
     python run.py markets     # report-day market reaction to the storage surprise
-    python run.py all         # data, backtest, regional, nowcast, markets
+    python run.py all         # data, backtest, regional, range, nowcast, markets
 Add --refresh to re-download everything from scratch.
 """
 import argparse
@@ -188,6 +189,14 @@ def cmd_nowcast():
         return
     blend = _blend(table, kinds=models.MODEL_KINDS)
     preds = blend.predict(table, weeks)
+    if COMBINED_BT.exists():
+        from nowcast import uncertainty as unc
+        wtable = features.apply_weights(table, *blend.w)
+        live_range = unc.LiveRange(pd.read_csv(COMBINED_BT, index_col=0, parse_dates=True),
+                                   wtable, NOWCAST_LOG)
+        off = live_range.offsets(wtable, preds, preds["grid_model"].astype(bool))
+        for c in ("q10", "q25", "q75", "q90"):
+            preds["p" + c[1:]] = preds["combined"] + off[c]
     preds.insert(0, "weather_days", table.loc[weeks, "wx_days"].astype(int))
     preds.insert(1, "forecast_days", table.loc[weeks, "wx_fcst_days"].astype(int))
     out = preds.round(1)
@@ -211,6 +220,10 @@ def cmd_nowcast():
     print("\nPredicted weekly storage change (Bcf; negative = withdrawal). "
           "'combined' = production estimate (average of national and sum of regions):")
     print(out[show].to_string())
+    if "p10" in out:
+        print("\nRange around the production estimate (model error only; weeks with forecast days "
+              "have extra weather uncertainty, see `run.py ensemble`):")
+        print(out[["p10", "p25", "combined", "p75", "p90"]].to_string())
     print("\nBy region:")
     print(out.filter(like="region_").rename(columns=lambda c: c.removeprefix("region_")).to_string())
     print("\nforecast_days > 0: part of that week's weather is a forecast. grid_model False: the week's "
@@ -249,12 +262,20 @@ def cmd_ensemble():
     table = _load_table()
     print("Fitting national + regional models ...")
     blend = _blend(table)
+    from nowcast import uncertainty as unc
+    live_range = unc.LiveRange(pd.read_csv(COMBINED_BT, index_col=0, parse_dates=True),
+                               features.apply_weights(table, *blend.w), NOWCAST_LOG)
     print("Ensemble weather forecasts:")
-    out = ensemble.run(table, blend, COMBINED_BT, "combined", nogrid if nogrid.exists() else None)
-    show = out[out["ensemble"] == "all"].set_index("week_ending").drop(columns=["run_time", "ensemble"])
+    out = ensemble.run(table, blend, COMBINED_BT, "combined", nogrid if nogrid.exists() else None,
+                       live_range=live_range)
+    show = out[out["ensemble"] == "all"].set_index("week_ending").drop(
+        columns=["run_time", "ensemble", "range_method"])
+    show = show[["members", "mean", "weather_sd", "weather_p10", "weather_p90",
+                 "total_p10", "total_p25", "total_p50", "total_p75", "total_p90"]]
     print("\nPredicted storage change per week, all members pooled (Bcf; negative = withdrawal):")
     print("  weather_p10..p90: range from weather uncertainty alone")
-    print("  total_p10..p90:   adding the model's own typical errors for that time of year\n")
+    print("  total_p10..p90:   adding the model's own error range (range model, calibrated; "
+          "see `run.py range`)\n")
     print(show.to_string())
     by_ens = out[out["ensemble"] != "all"].pivot(index="week_ending", columns="ensemble", values="mean")
     print("\nMean by ensemble (a gap between the two is itself a sign of uncertainty):")
@@ -290,7 +311,56 @@ def cmd_regional():
     print(f"\nWeekly predictions saved to {COMBINED_BT}; chart: backtest_recent.png")
 
 
+def cmd_range():
+    from nowcast import uncertainty as unc
+    if not COMBINED_BT.exists():
+        raise SystemExit("Run `python run.py regional` first (the range is for the blend's errors).")
+    table = _load_table()
+    wtable, _ = _weighted(table)
+    bt = pd.read_csv(COMBINED_BT, index_col=0, parse_dates=True)
+    methods = ("seasonal", "linear_q", "xgb_q")
+    print(f"Range models for the production estimate, walk-forward from {unc.EVAL_START.date()} ...")
+    res = unc.calibrate(unc.backtest(bt, wtable, methods), methods)
+    res.to_csv(unc.RANGE_BT)
+    ev = res.dropna(subset=[f"{m}_cal_q10" for m in methods])
+    allm = [*methods, *[m + "_cal" for m in methods]]
+    scores = unc.score(ev, allm)
+    scores.to_csv(config.OUTPUTS / "range_scores.csv")
+    print(f"\nScored on {len(ev)} weeks, {ev.index.min().date()} -> {ev.index.max().date()} "
+          "(the first year of range predictions is only used to calibrate the width).")
+    print("pinball: overall score, lower = better.  cover80/50: share of actuals inside the "
+          "80%/50% range (should be ~0.80/0.50).")
+    print("_cal = width calibrated on the previous two years of out-of-sample misses (conformal). "
+          f"Production: {unc.DEFAULT_METHOD}_cal.\n")
+    show = ["pinball", "cover80", "cover50", "width80", "width50", "cover80_winter", "cover80_summer",
+            "width80_winter", "width80_summer", "pinball_gain_vs_seasonal", "p"]
+    print(scores[show].round(3).T.to_string())
+
+    m = f"{unc.DEFAULT_METHOD}_cal"
+    r = ev[ev.index >= ev.index.max() - pd.DateOffset(years=3)]
+    lo80, hi80 = r["blend"] + r[f"{m}_q10"], r["blend"] + r[f"{m}_q90"]
+    lo50, hi50 = r["blend"] + r[f"{m}_q25"], r["blend"] + r[f"{m}_q75"]
+    actual = r["blend"] + r["error"]
+    outside = (actual < lo80) | (actual > hi80)
+    fig, ax = plt.subplots(figsize=(12, 5.5))
+    ax.fill_between(r.index, lo80, hi80, color="#2a6fdb", alpha=0.18, lw=0, label="80% range")
+    ax.fill_between(r.index, lo50, hi50, color="#2a6fdb", alpha=0.30, lw=0, label="50% range")
+    ax.plot(r.index, r["blend"], color="#2a6fdb", lw=1.2, label="production blend")
+    ax.plot(r.index, actual, color="black", lw=1.0, label="EIA actual")
+    ax.scatter(r.index[outside], actual[outside], color="#d1495b", s=14, zorder=4,
+               label=f"outside the 80% range ({outside.mean():.0%} of weeks)")
+    ax.axhline(0, color="grey", lw=0.5)
+    ax.set_ylabel("Weekly storage change (Bcf)")
+    ax.set_title("Out-of-sample production estimate with its range, last 3 years")
+    ax.legend(frameon=False, ncol=3, loc="upper left")
+    fig.tight_layout()
+    fig.savefig(config.OUTPUTS / "backtest_range.png", dpi=130)
+    plt.close(fig)
+    print(f"\nWeekly ranges saved to {unc.RANGE_BT}; chart: backtest_range.png")
+
+
 def cmd_markets():
+
     from nowcast import markets
     path = COMBINED_BT if COMBINED_BT.exists() else config.OUTPUTS / "backtest_predictions.csv"
     col = "combined" if path == COMBINED_BT else "xgb_on_ridge"
@@ -319,7 +389,7 @@ def cmd_markets():
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["data", "weights", "backtest", "regional", "nowcast", "ensemble",
+    ap.add_argument("cmd", choices=["data", "weights", "backtest", "regional", "range", "nowcast", "ensemble",
                                     "check", "markets", "all"])
     ap.add_argument("--refresh", action="store_true")
     a = ap.parse_args()
@@ -331,6 +401,8 @@ if __name__ == "__main__":
         cmd_backtest()
     if a.cmd in ("regional", "all"):
         cmd_regional()
+    if a.cmd in ("range", "all"):
+        cmd_range()
     if a.cmd in ("nowcast", "all"):
         cmd_nowcast()
     if a.cmd in ("markets", "all"):

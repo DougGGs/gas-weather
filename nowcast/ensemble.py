@@ -7,7 +7,9 @@ conditions ("members"). Open-Meteo serves them free:
 For each member we rebuild the week's city degree days (observed days + that
 member's forecast days), run the model, and get one storage prediction per
 member. The spread across members is the *weather* uncertainty. Adding the
-model's own historical errors gives the *total* uncertainty.
+model's own errors gives the *total* uncertainty. Those come from the range
+model in uncertainty.py (quantiles of the blend's error given the week's
+features, calibrated), applied to each member's own prediction.
 
 Every run is appended to outputs/ensemble_log.csv, so you can see how the
 predicted storage change moves as forecasts update (the "revision"), which
@@ -20,7 +22,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from . import config, data_weather
+from . import config, data_weather, features
 
 ENSEMBLE_URL = "https://ensemble-api.open-meteo.com/v1/ensemble"
 # gfs_seamless = 0.25 deg for 10 days, then 0.5 deg out to 16 (gfs025 alone stops at 10).
@@ -96,18 +98,20 @@ def _season_residuals(bt_path, weeks, col: str = "xgb_on_ridge") -> dict:
 
 
 def run(base_table: pd.DataFrame, blend, resid_path, resid_col: str,
-        nogrid_resid_path=None) -> pd.DataFrame:
+        nogrid_resid_path=None, live_range=None) -> pd.DataFrame:
     """Predict every unreported week covered by the ensembles with the production
     blend (regional.Blend). `base_table` is the stored (hand-weighted) table; each
     member's city degree days are written into it and the blend re-weights them.
-    Model-error draws come from `resid_path[resid_col]` (weeks with grid data) or
-    the no-grid national backtest (weeks without; slightly conservative)."""
+    Model-error draws come from `live_range` (uncertainty.LiveRange) when given;
+    otherwise from backtest errors at the same time of year: `resid_path[resid_col]`
+    (weeks with grid data) or the no-grid national backtest (weeks without)."""
     lab_idx = base_table.index[base_table["target"].notna()]
     unreported = base_table.index[base_table.index > lab_idx.max()]
     obs = _observed_daily_temps()
 
     rng = np.random.default_rng(0)
-    rows, member_preds = [], {}
+    rows, member_preds, member_offsets = [], {}, {}
+    grid_full_all = (base_table["grid_days"] == 7) if "grid_days" in base_table         else pd.Series(False, index=base_table.index)
     for ens, (model, days) in ENSEMBLES.items():
         print(f"  {ens} ensemble:")
         members = {}
@@ -119,38 +123,54 @@ def run(base_table: pd.DataFrame, blend, resid_path, resid_col: str,
         # Unreported weeks whose last day (Friday) the ensemble still reaches.
         all_weeks = unreported[unreported <= last_fc_day]
         table = base_table
-        preds = []
+        preds, offsets = [], {}
         for m in member_names:
             dd = _member_weekly_dd(obs, members, m, all_weeks)
             t = table.copy()
             t.loc[all_weeks, dd.columns] = dd
             t.loc[all_weeks, "wx_days"] = dd.filter(like="_hdd").notna().all(axis=1).mul(7)
             weeks = all_weeks[(t.loc[all_weeks, "wx_days"] == 7).to_numpy()]
-            p = blend.predict(t, weeks)["combined"].rename(m)
-            preds.append(p)
+            full = blend.predict(t, weeks)
+            preds.append(full["combined"].rename(m))
+            if live_range is not None:
+                wt = features.apply_weights(t, *blend.w)
+                offsets[m] = live_range.offsets(wt, full, grid_full_all)
         P = pd.concat(preds, axis=1)  # weeks x members
         member_preds[ens] = P
+        member_offsets.update({(ens, m): o for m, o in offsets.items()})
         print(f"    {len(member_names)} members, weeks {', '.join(str(w.date()) for w in P.index)}")
 
     wks = pd.DatetimeIndex(sorted(set().union(*[p.index for p in member_preds.values()])))
     resid = _season_residuals(resid_path, wks, resid_col)
     nogrid_resid = _season_residuals(nogrid_resid_path, wks) if nogrid_resid_path else resid
     run_time = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    from .uncertainty import sample
     for ens in [*ENSEMBLES, "all"]:
-        P = pd.concat(member_preds.values(), axis=1) if ens == "all" else member_preds[ens]
-        for wk, vals in P.iterrows():
-            v = vals.dropna().to_numpy()
-            if not len(v):
+        names = list(ENSEMBLES) if ens == "all" else [ens]
+        for wk in wks:
+            v, draws = [], []
+            for e in names:
+                P = member_preds[e]
+                if wk not in P.index:
+                    continue
+                for m, val in P.loc[wk].dropna().items():
+                    v.append(val)
+                    if live_range is not None:
+                        draws.append(val + sample(member_offsets[(e, m)].loc[wk], RESIDUAL_DRAWS, rng))
+                    else:
+                        r = (resid if grid_full_all.get(wk, False) else nogrid_resid)[wk]
+                        draws.append(val + rng.choice(r, size=RESIDUAL_DRAWS))
+            if not v:
                 continue
-            grid_full = base_table["grid_days"].get(wk, np.nan) == 7 if "grid_days" in base_table else False
-            r = (resid if grid_full else nogrid_resid)[wk]
-            total = (v[:, None] + rng.choice(r, size=(len(v), RESIDUAL_DRAWS))).ravel()
+            v, total = np.array(v), np.concatenate(draws)
             rows.append({
                 "run_time": run_time, "week_ending": wk.date(), "ensemble": ens, "members": len(v),
                 "mean": v.mean(), "weather_sd": v.std(ddof=1) if len(v) > 1 else 0.0,
                 "weather_p10": np.percentile(v, 10), "weather_p90": np.percentile(v, 90),
                 "total_p10": np.percentile(total, 10), "total_p50": np.percentile(total, 50),
                 "total_p90": np.percentile(total, 90),
+                "total_p25": np.percentile(total, 25), "total_p75": np.percentile(total, 75),
+                "range_method": "quantile" if live_range is not None else "seasonal",
             })
     out = pd.DataFrame(rows).round(1)
     _append_log(out)

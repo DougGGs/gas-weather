@@ -7,7 +7,7 @@ EIA publishes the change for the week ending Friday *t* on Thursday *t+1*. Weath
 ## Quick start
 
 ```powershell
-.\.venv\Scripts\python run.py all        # data -> backtest -> regional -> nowcast -> markets
+.\.venv\Scripts\python run.py all        # data -> backtest -> regional -> range -> nowcast -> markets
 .\.venv\Scripts\python run.py nowcast    # after `data`, just the live prediction
 ```
 
@@ -39,10 +39,11 @@ Raw data is cached in `data/raw/`. Re-running `data` fetches only new data.
 | `nowcast/weights.py` | City weights: hand-set, EIA-based baseline, or fitted |
 | `nowcast/models.py` | Seasonal-naive, ridge, XGBoost, XGBoost-on-ridge-residuals; walk-forward backtest |
 | `nowcast/live.py` | Predicting unreported weeks (picks grid or no-grid model, chains storage lags) |
+| `nowcast/uncertainty.py` | Range around the production estimate: quantile models of the blend's errors, calibrated |
 | `nowcast/ensemble.py` | Ensemble weather → a range for each upcoming week; run log for forecast revisions |
 | `nowcast/regional.py` | Per-region storage models and the national/regional blend (production estimate) |
 | `nowcast/markets.py` | Report-day event study: storage surprise vs gas-linked stocks |
-| `run.py` | CLI: `data`, `weights`, `backtest`, `nowcast`, `ensemble`, `check`, `regional`, `markets`, `all` |
+| `run.py` | CLI: `data`, `weights`, `backtest`, `range`, `nowcast`, `ensemble`, `check`, `regional`, `markets`, `all` |
 | `scripts/daily.py` | Daily job: `data` → `check` → `nowcast` → `ensemble`, then commits and pushes `outputs/` |
 | `scripts/install_daily_task.ps1` | Registers the daily job in Windows Task Scheduler |
 | `outputs/` | Backtest predictions and scores, charts, SHAP summary, latest nowcast, market study |
@@ -150,6 +151,42 @@ One model per EIA storage region. Each uses that region's degree days (EIA-based
 
 South Central is the hardest region. Its salt caverns swing with power demand and Gulf Coast LNG exports rather than local weather.
 
+## Range around the estimate (`run.py range`)
+
+The production estimate comes with a range for the same number. It's given as the 10th, 25th, 50th, 75th and 90th percentiles of where EIA's figure is likely to land.
+- **The 80% range** (10th to 90th) is the headline.
+- **The 50% range** (25th to 75th) is the "likely" band.
+
+Chart: `outputs/backtest_range.png`. Weekly ranges: `outputs/range_backtest.csv`. Scores: `outputs/range_scores.csv`.
+
+**How it works**
+- **It learns from the blend's own errors.** The walk-forward backtest gives an honest error (actual − blend) for every week since 2016. Small quantile models learn where that error tends to land from the week's features. These are XGBoost with depth-2 trees, since there are only ~570 errors to learn from. The features are:
+  - weather, its anomaly and its change;
+  - time of year and holidays;
+  - last week's surprise and storage vs normal;
+  - LNG changes and the size of the estimate;
+  - how far the national and regional models disagree;
+  - the blend's recent errors.
+- **Recent errors matter most.** The blend's errors come in streaks: each is correlated 0.27 with the error two weeks earlier. Only errors at least 2 weeks old are used, since those are always published by nowcast time. Without them, the quantile models were no better than a fixed seasonal range (pinball loss 4.02 for both).
+- **Calibrated each week (conformal).** The band is widened, or narrowed, by whatever would have made it cover 80% (or 50%) of the previous two years of out-of-sample weeks.
+- **No-grid weeks get a wider range.** Weeks still on the no-grid models have the range widened by 1.07, the ratio of no-grid to full-grid backtest errors.
+- **It covers model error only.** It assumes that week's weather as observed. For weeks still partly forecast, `ensemble` adds the weather spread on top.
+
+**Results.** Walk-forward over 410 weeks, January 2019 to November 2026. 2018 is used only to start the calibration. Widths are in Bcf.
+
+| Method | Pinball loss | In 80% range | In 50% range | 80% width | 50% width | vs seasonal |
+|---|---|---|---|---|---|---|
+| Seasonal: past errors from the same time of year, calibrated | 4.03 | 81.7% | 52.9% | 39.5 | 20.2 | – |
+| Linear quantile regression, calibrated | 3.82 | 82.9% | 53.7% | 36.8 | 18.8 | p = 0.001 |
+| **XGBoost quantile, calibrated (production)** | **3.84** | **81.5%** | **52.0%** | **36.9** | **18.4** | **p < 0.001** |
+
+- **Pinball loss** scores all five percentiles at once, rewarding ranges that are both honest and narrow. Lower is better.
+- **Both quantile models beat the seasonal range.** They're about 7% narrower at the same coverage, and the linear and XGBoost versions are effectively tied. XGBoost was chosen before the test and kept.
+- **Before calibration, every method was overconfident.** Its 80% ranges covered only 73–76%.
+- **Coverage is uneven by season.** It's lower in winter (78%) than in summer (84%), because winter's big misses are harder to anticipate.
+- **The range can be off-centre.** When recent errors lean one way, the range leans with them. Moving the published estimate itself by the predicted median error wasn't significant (MAE 10.99 → 10.76, p = 0.16), so the estimate is unchanged.
+- **Caveat:** the width features use city weights fitted on all weeks, a small look-ahead that affects only the range, not the estimate.
+
 ## Tried and dropped
 
 These were built, tested and left out of the model because they showed no measurable gain. The data is still downloaded, and `backtest` re-tests each one by adding it back, so the result can be re-checked as more data comes in. They're listed in `config.EXCLUDED_FEATURE_GROUPS`.
@@ -165,14 +202,14 @@ These were built, tested and left out of the model because they showed no measur
 
 ## Live use
 
-- **`run.py nowcast`** predicts every complete unreported week with the national model, the five regional models and their blend (`combined`, the production estimate). Each run is appended to `outputs/nowcast_log.csv`.
+- **`run.py nowcast`** predicts every complete unreported week with the national model, the five regional models and their blend (`combined`, the production estimate), plus its range (`p10`, `p25`, `p75`, `p90`). Each run is appended to `outputs/nowcast_log.csv`.
   - A week with complete grid data uses the full models.
   - A week still in progress uses models trained without grid features, instead of the full models fed blanks.
   - Price and rig inputs not yet known are carried forward from the latest value.
 - **`run.py check`** scores every logged prediction once EIA has published that week.
 - **`run.py ensemble`** gives a range for each upcoming week. It fetches 31 GFS and 51 ECMWF ensemble members and rebuilds each city's degree days from observed days plus that member's forecast. Each member is run through the blend.
   - **Weather range:** the spread across members.
-  - **Total range:** the weather range plus the blend's own backtest errors from the same time of year. Weeks without grid data use the no-grid national model's errors, which is slightly conservative.
+  - **Total range:** each member's prediction plus draws from the range model for that member's week (see *Range around the estimate*), pooled. Logged as `total_p10` to `total_p90`; `range_method` records which method made the row (runs before Nov 24, 2026 used past errors from the same time of year).
   - Every run is appended to `outputs/ensemble_log.csv`, and the command shows the revision since the previous run.
   - Free sources don't keep archives of old ensemble forecasts, so the history for studying revisions against prices builds up from now on.
 
@@ -211,6 +248,7 @@ With the LNG-enhanced blend, UNG's t-stat is −1.9, against −2.2 to −2.5 wi
 
 - **More supply data.** Weekly production and Mexico exports would help, but EIA stopped publishing them weekly in January 2026 and no free current source remains.
 - **Forecast-revision study.** Once `ensemble_log.csv` has a few months of runs, test whether changes in the ensemble mean between runs lead gas price moves, and whether the ensemble spread relates to options-implied volatility.
-- **Tune hyperparameters** with time-series CV, and add quantile models for prediction intervals.
+- **Tune hyperparameters** with time-series CV: tune on 2010–2018 only, then test the locked settings on 2019 onwards.
+- **Check the live ranges.** After 10–20 weeks of daily runs, compare live coverage of the 80% range with the backtest's 81.5%.
 - **New England basis** (Algonquin − Henry Hub) from local weather: a sharper, less crowded weather-to-price target.
 - **Second domain.** Reuse the pipeline for an overlooked weather-sensitive sector, or for UK day-ahead demand against National Gas's published forecast.
