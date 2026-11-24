@@ -156,8 +156,9 @@ These were built, tested and left out of the model because they showed no measur
 - **Gas burn by grid region** (PJM, MISO, Texas, SPP, Southeast, Florida, Northeast, California, other). Effect +0.07, +0.09 and −0.12 across three runs, none significant. Storage depends on total gas burned, which the national grid figure already gives; where it was burned adds little.
 - **Weekly production, Mexico exports and Canada imports.** EIA's Natural Gas Weekly Update published these until it was discontinued in January 2026. Its replacement only covers LNG, prices and storage, so there's no free current source to use them live.
 
-**Rig count: kept, but unproven.** Its measured effect has been +0.21, +0.06 and +0.13 across three runs (p = 0.20–0.72), so it's within noise.
-- It's kept because it's a cheap, slow-moving supply signal and the expected direction is right.
+**Rig count: kept, though not individually significant.** Its measured effect has been positive in every test: +0.21, +0.06, +0.13 and +0.13 Bcf (p = 0.20–0.72).
+- **Dropping it was tried and reversed.** Without it the blend got slightly worse (11.02 → 11.10 Bcf; national 11.33 → 11.46).
+- **It supports the LNG signal.** With rigs removed, LNG's measured gain fell from +0.45 (p = 0.007) to +0.38 (p = 0.06). Both track the long-run shift in US supply and demand, and each is clearer when the other is present.
 - EIA's copy runs about 2 months behind Baker Hughes' weekly release. A test that pretended each month's count was known immediately gave no improvement (MAE 11.97 vs 11.78 with the real delay, p = 0.16, pre-LNG model). So the delay isn't what limits it.
 
 ## Live use
