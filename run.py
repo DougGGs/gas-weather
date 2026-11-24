@@ -285,6 +285,73 @@ def cmd_ensemble():
         print("\nRevision since the previous logged run:")
         print(rev.to_string())
     print(f"\nLogged to {ensemble.LOG}")
+    _live_range_chart(out)
+
+
+def _live_range_chart(ens_out: pd.DataFrame, weeks_back: int = 26):
+    """Recent weeks (out-of-sample estimate, its range, EIA actual) followed by the
+    upcoming weeks' ranges from the latest ensemble run -> outputs/nowcast_range.png."""
+    from nowcast import uncertainty as unc
+    if not unc.RANGE_BT.exists():
+        return
+    m = f"{unc.DEFAULT_METHOD}_cal"
+    past = pd.read_csv(unc.RANGE_BT, index_col=0, parse_dates=True).iloc[-weeks_back:]
+    actual = past["blend"] + past["error"]
+    pq = {c: past["blend"] + past[f"{m}_{c}"] for c in unc.QCOLS}
+    fut = ens_out[ens_out["ensemble"] == "all"].copy()
+    fut.index = pd.to_datetime(fut["week_ending"])
+    fut = fut[fut.index > past.index.max()]
+
+    blue, ink, muted, miss = "#2a6fdb", "#1f1f1f", "#6b6b6b", "#d1495b"
+    fig, ax = plt.subplots(figsize=(12, 5.8))
+    ax.fill_between(past.index, pq["q10"], pq["q90"], color=blue, alpha=0.16, lw=0, label="80% range")
+    ax.fill_between(past.index, pq["q25"], pq["q75"], color=blue, alpha=0.30, lw=0, label="50% range")
+    ax.plot(past.index, past["blend"], color=blue, lw=2, label="our estimate")
+    ax.plot(past.index, actual, color=ink, lw=1.4, marker="o", ms=3.5, label="EIA actual")
+    outside = (actual < pq["q10"]) | (actual > pq["q90"])
+    if outside.any():
+        ax.scatter(past.index[outside], actual[outside], s=60, facecolors="none", edgecolors=miss,
+                   lw=1.6, zorder=5, label=f"outside 80% range ({outside.sum()} of {len(past)} weeks)")
+
+    if not fut.empty:
+        # Join the last reported week to the first upcoming one so the band reads as one line.
+        j = pd.concat([pd.DataFrame({"total_p10": [pq["q10"].iloc[-1]], "total_p25": [pq["q25"].iloc[-1]],
+                                     "total_p75": [pq["q75"].iloc[-1]], "total_p90": [pq["q90"].iloc[-1]],
+                                     "mean": [past["blend"].iloc[-1]]}, index=[past.index[-1]]), fut])
+        ax.fill_between(j.index, j["total_p10"], j["total_p90"], color=blue, alpha=0.10, lw=0)
+        ax.fill_between(j.index, j["total_p25"], j["total_p75"], color=blue, alpha=0.20, lw=0)
+        for c in ("total_p10", "total_p90"):
+            ax.plot(j.index, j[c], color=blue, lw=0.8, ls=":")
+        ax.plot(j.index, j["mean"], color=blue, lw=2, ls="--")
+        ax.scatter(fut.index, fut["mean"], color=blue, s=36, zorder=5, edgecolors="white", lw=1.5)
+        split = past.index[-1] + pd.Timedelta(days=3.5)
+        ax.axvline(split, color=muted, lw=0.8)
+        ax.text(split, 1.0, " upcoming", transform=ax.get_xaxis_transform(), color=muted,
+                fontsize=8.5, va="top")
+        lines = ["Upcoming weeks (estimate, 80% range, incl. weather):"]
+        lines += [f"  w/e {wk:%b %d}:  {r['mean']:+5.0f}   ({r['total_p10']:+.0f} to {r['total_p90']:+.0f})"
+                  for wk, r in fut.iterrows()]
+        ax.text(0.30, 0.04, "\n".join(lines), transform=ax.transAxes, fontsize=9, color=ink,
+                family="monospace", va="bottom", ha="left",
+                bbox=dict(boxstyle="round,pad=0.5", fc="white", ec="#d0d0d0", lw=0.8))
+        ax.set_xlim(right=fut.index.max() + pd.Timedelta(days=5))
+    import matplotlib.dates as mdates
+    ax.xaxis.set_major_locator(mdates.MonthLocator())
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
+    ax.axhline(0, color=muted, lw=0.5)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    ax.grid(axis="y", color="#e6e6e6", lw=0.6)
+    ax.set_axisbelow(True)
+    ax.set_ylabel("Weekly storage change (Bcf; negative = withdrawal)")
+    run_time = ens_out["run_time"].iloc[0] if len(ens_out) else ""
+    ax.set_title(f"Storage estimate with its range: last {weeks_back} weeks and upcoming weeks  "
+                 f"(run {run_time})", loc="left", fontsize=11)
+    ax.legend(frameon=False, ncol=1, loc="lower left", fontsize=9)
+    fig.tight_layout()
+    fig.savefig(config.OUTPUTS / "nowcast_range.png", dpi=130)
+    plt.close(fig)
+    print("Chart: outputs/nowcast_range.png")
 
 
 def cmd_regional():

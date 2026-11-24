@@ -208,6 +208,7 @@ These were built, tested and left out of the model because they showed no measur
   - Price and rig inputs not yet known are carried forward from the latest value.
 - **`run.py check`** scores every logged prediction once EIA has published that week.
 - **`run.py ensemble`** gives a range for each upcoming week. It fetches 31 GFS and 51 ECMWF ensemble members and rebuilds each city's degree days from observed days plus that member's forecast. Each member is run through the blend.
+  - **Chart:** `outputs/nowcast_range.png`, redrawn on every run. It shows the last 26 weeks of out-of-sample estimates with their 50% and 80% ranges against EIA actuals, then the upcoming weeks' ranges.
   - **Weather range:** the spread across members.
   - **Total range:** each member's prediction plus draws from the range model for that member's week (see *Range around the estimate*), pooled. Logged as `total_p10` to `total_p90`; `range_method` records which method made the row (runs before Nov 24, 2026 used past errors from the same time of year).
   - Every run is appended to `outputs/ensemble_log.csv`, and the command shows the revision since the previous run.
