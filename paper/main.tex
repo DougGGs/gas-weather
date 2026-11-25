@@ -40,9 +40,6 @@ results stated and tagged in git before the first live week was published.
 \end{abstract}
 
 % ---------------------------------------------------------------------------
-\section*{Summary}
-% One page, results first, for readers who stop here.
-
 \section{Introduction}
 % The storage report, why it moves prices, what consensus does
 % \citep{linn2004,gay2009}, and the question: how far can free data go?
@@ -74,7 +71,9 @@ Blend (production) & \MAEcombined \\
 \end{tabular}
 \end{table}
 
-\section{Uncertainty}
+\section{Forecast uncertainty}
+% How wide a range around each week's estimate needs to be to contain the
+% actual figure 80% (and 50%) of the time, and whether it is honest.
 % Quantile regression \citep{koenker1978}, conformal calibration
 % \citep{romano2019}, pinball loss and coverage.
 
@@ -90,13 +89,16 @@ Blend (production) & \MAEcombined \\
 % unseen years, $p$ \TuneNatP), the blend-weight puzzle \citep{smith2009},
 % dropped features.
 
-\section{Market reaction}
-% Does the surprise vs our estimate move UNG on release day?
+\section{Live test (in progress)}
+% Targets fixed in advance (paper/live_test_preregistration.md, tag
+% live-test-v1), the interim weeks so far, where to follow it.
 
-\section{Live results}
-% Pre-registered test (paper/live_test_preregistration.md, tag live-test-v1).
+\section{Discussion}
+% Market relevance: does the surprise vs our estimate move UNG on release
+% day? No proven edge, and why (consensus is closer). Then limitations.
 
-\section{Limitations}
+\section{Conclusion}
+% What was found, what it means, what's next.
 
 \nocite{*}   % list every reference while drafting; remove once all are cited
 \bibliographystyle{plainnat}
