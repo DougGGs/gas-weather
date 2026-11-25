@@ -6,7 +6,7 @@
 # Push: sends paper/ commits to Overleaf. Only fast-forwards, never overwrites.
 # Uncommitted changes in paper/ must be committed first.
 param([switch]$PullOnly)
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"   # git writes progress to stderr; exit codes are checked instead
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
 function Get-PaperSplit { (git subtree split --prefix paper 2>$null | Select-Object -Last 1).Trim() }
