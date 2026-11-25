@@ -195,6 +195,16 @@ These were built, tested and left out of the model because they showed no measur
 - **Gas burn by grid region** (PJM, MISO, Texas, SPP, Southeast, Florida, Northeast, California, other). Effect +0.07, +0.09 and −0.12 across three runs, none significant. Storage depends on total gas burned, which the national grid figure already gives; where it was burned adds little.
 - **Weekly production, Mexico exports and Canada imports.** EIA's Natural Gas Weekly Update published these until it was discontinued in January 2026. Its replacement only covers LNG, prices and storage, so there's no free current source to use them live.
 
+**XGBoost settings: tuned, tested, original settings kept** (`scripts/tune_xgb.py`, results in `outputs/xgb_tuning_summary.txt`).
+- **Tuning:** 40 random combinations plus the current settings, each scored by walk-forward MAE of the national model over 2016–2018 only.
+  - The best combination used deeper trees and a faster learning rate: depth 6, learning rate 0.095, 249 trees, subsample 0.59.
+  - The current settings ranked 6th of 41, at 10.60 vs 10.45.
+  - The top six were within 0.15 Bcf of each other, about the size of run-to-run noise.
+- **Test:** the winner and the current settings were then compared on 2019 onwards (411 weeks), which tuning never saw.
+  - The tuned settings were worse for every estimate: national 12.03 vs 11.57 Bcf (p = 0.03), blend 11.31 vs 11.15 (p = 0.29), and worse in all five regions.
+  - The tuning win was luck plus overfitting. Deeper trees learning faster memorised quirks of 2016–2018.
+- **Kept:** depth 4, learning rate 0.03, 600 trees. Shallow trees learning slowly suit ~880 weeks of data, especially since XGBoost only corrects the ridge model's leftovers.
+
 **Rig count: kept, though not individually significant.** Its measured effect has been positive in every test: +0.21, +0.06, +0.13 and +0.13 Bcf (p = 0.20–0.72).
 - **Dropping it was tried and reversed.** Without it the blend got slightly worse (11.02 → 11.10 Bcf; national 11.33 → 11.46).
 - **It supports the LNG signal.** With rigs removed, LNG's measured gain fell from +0.45 (p = 0.007) to +0.38 (p = 0.06). Both track the long-run shift in US supply and demand, and each is clearer when the other is present.
@@ -249,7 +259,6 @@ With the LNG-enhanced blend, UNG's t-stat is −1.9, against −2.2 to −2.5 wi
 
 - **More supply data.** Weekly production and Mexico exports would help, but EIA stopped publishing them weekly in January 2026 and no free current source remains.
 - **Forecast-revision study.** Once `ensemble_log.csv` has a few months of runs, test whether changes in the ensemble mean between runs lead gas price moves, and whether the ensemble spread relates to options-implied volatility.
-- **Tune hyperparameters** with time-series CV: tune on 2010–2018 only, then test the locked settings on 2019 onwards.
 - **Check the live ranges.** After 10–20 weeks of daily runs, compare live coverage of the 80% range with the backtest's 81.5%.
 - **New England basis** (Algonquin − Henry Hub) from local weather: a sharper, less crowded weather-to-price target.
 - **Second domain.** Reuse the pipeline for an overlooked weather-sensitive sector, or for UK day-ahead demand against National Gas's published forecast.

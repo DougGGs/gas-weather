@@ -1,0 +1,10 @@
+estimate,weeks,MAE_current,MAE_tuned,gain,p
+national,411,11.572,12.029,-0.457,0.032
+national_nogrid,411,12.599,12.916,-0.316,0.146
+regions_sum,411,11.188,11.27,-0.082,0.65
+blend,411,11.145,11.312,-0.167,0.294
+region_East,411,3.783,3.844,-0.06,0.391
+region_Midwest,411,3.252,3.384,-0.132,0.027
+region_South Central,411,7.519,7.536,-0.018,0.896
+region_Mountain,411,1.38,1.458,-0.078,0.005
+region_Pacific,411,2.191,2.209,-0.018,0.697

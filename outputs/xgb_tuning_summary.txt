@@ -1,0 +1,30 @@
+XGBoost settings test
+Tuning: 41 combinations (current + 40 random), national model, walk-forward MAE 2016-2018.
+
+Top 5 on the tuning years:
+ trial  label  max_depth  learning_rate  n_estimators  min_child_weight  subsample  colsample_bytree  reg_lambda  MAE_2016_2018
+    34 random          6         0.0951           249                 3       0.59              0.77       0.281        10.4506
+    10 random          6         0.0217           485                 5       0.90              0.46       0.132        10.4585
+    32 random          4         0.0249          1340                 5       0.79              0.44       1.623        10.5306
+     2 random          5         0.0404           690                 5       0.97              0.87       0.101        10.5462
+     6 random          6         0.0488           362                 1       0.86              0.67       0.517        10.5779
+
+Current settings: MAE 10.596, rank 6 of 41
+
+Chosen settings: max_depth=6, learning_rate=0.0951, n_estimators=249, min_child_weight=3, subsample=0.59, colsample_bytree=0.77, reg_lambda=0.281
+Current settings: max_depth=4, learning_rate=0.03, n_estimators=600, min_child_weight=3, subsample=0.8, colsample_bytree=0.7, reg_lambda=1.0
+
+Test, 2019 onwards (not used in tuning). gain > 0 = tuned is better; p < 0.05 = significant:
+                      weeks  MAE_current  MAE_tuned   gain      p
+estimate                                                         
+national                411       11.572     12.029 -0.457  0.032
+national_nogrid         411       12.599     12.916 -0.316  0.146
+regions_sum             411       11.188     11.270 -0.082  0.650
+blend                   411       11.145     11.312 -0.167  0.294
+region_East             411        3.783      3.844 -0.060  0.391
+region_Midwest          411        3.252      3.384 -0.132  0.027
+region_South Central    411        7.519      7.536 -0.018  0.896
+region_Mountain         411        1.380      1.458 -0.078  0.005
+region_Pacific          411        2.191      2.209 -0.018  0.697
+
+Total time: 27 min
