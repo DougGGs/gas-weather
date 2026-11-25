@@ -27,23 +27,18 @@
 % ---------------------------------------------------------------------------
 \begin{abstract}
 \noindent
-Every Thursday the US Energy Information Administration (EIA) reports the
-weekly change in natural gas held in storage, one of the most closely watched
-numbers in energy markets. This paper builds a nowcast of that change from
-free public data only: weather, power demand, LNG exports and rig counts.
-Over \BTweeks{} weeks of walk-forward testing (\BTstart{} to \BTend{}), the
-production estimate misses the reported change by \MAEcombined\Bcf{} on
-average, against \MAEfiveyr\Bcf{} for the five-year-average benchmark
-(Diebold--Mariano $p$ \DMfiveyrP). A calibrated quantile model puts a range
-around each estimate; its 80\% range contained the actual figure in
-\CoverXQ\% of weeks. The test was then repeated live, with the expected
-results stated and tagged in git before the first live week was published.
+The US Energy Information Administration's weekly report of the change in natural gas storage is among the most closely watched releases in energy markets. Futures prices have historically moved by about 1\% per standard deviation of surprise. This paper combines ridge regression with machine learning (XGBoost) to nowcast that change using only free public data, namely weather, power demand, LNG exports and rig counts. Over \BTweeks{} weeks of walk-forward testing (\BTstart{} to \BTend{}), the estimate misses the reported change by \MAEcombined\Bcf{} on average, against \MAEfiveyr\Bcf{} for the five-year average: a reduction of nearly two-thirds (Diebold--Mariano $p$~\DMfiveyrP). A calibrated quantile model puts a range around each estimate; from 2019, its 80\% range contained the reported figure in \CoverXQ\% of weeks. A live test, with pass criteria fixed publicly before the first result, is in progress.
 \end{abstract}
 
 % ---------------------------------------------------------------------------
 \section{Introduction}
 % The storage report, why it moves prices, what consensus does
 % \citep{linn2004,gay2009}, and the question: how far can free data go?
+\subsection{Background}
+In 2025, natural gas accounted for 36\% of energy consumption within the United States \citep{eia_energyfacts}, making it the second-largest primary energy source nationwide and comfortably the top source for electricity generation.
+
+\subsection{Motivation}
+a
 
 \section{Data and timing}
 % Sources, what is known when, and how the backtest respects that.
