@@ -34,14 +34,54 @@ The US Energy Information Administration's weekly report of the change in natura
 \section{Introduction}
 % The storage report, why it moves prices, what consensus does
 % \citep{linn2004,gay2009}, and the question: how far can free data go?
-\subsection{Background}
-In 2025, natural gas accounted for 36\% of energy consumption within the United States \citep{eia_energyfacts}, making it the second-largest primary energy source nationwide and comfortably the top source for electricity generation.
+In 2025, natural gas accounted for 36\% of energy consumption within the United States \citep{eia_energyfacts}, making it the second-largest primary energy source nationwide and comfortably the top source for electricity generation. Production runs at a fairly steady rate throughout the year while demand fluctuates seasonally, peaking in winter with heating and increasingly in summer with air conditioning. To manage this, gas is pumped into underground storage reservoirs when demand is lower and withdrawn when demand is higher. The net change in this amount is among the clearest signals of supply and demand for natural gas, materially affecting futures pricing.
 
-\subsection{Motivation}
-a
+\vspace{1em}
+\noindent The largest exchange platform is the New York Mercantile Exchange (NYMEX), which hosts the benchmark Henry Hub Natural Gas Futures Contract. On any given trading day, over 400,000 contracts are traded for an estimated daily value traded of c\$12bn \citep{cme_natgas}. Alongside this, investors without a futures account can trade through ETFs such as UNG. Prices shift depending on the magnitude of the difference between the EIA's figure and the analysts' consensus published beforehand. A surprise of one standard deviation moves front-month futures by about 1\%, most of this within 15 minutes of the release \citep{linn2017}. Reporting days are so critical that over more than half of the annual return of holding natural gas futures is earned on storage reporting days \citep{prokopczuk2021}. Understanding and predicting this surprise is therefore vital to successfully navigating the gas futures market.
+
+\vspace{1em}
+\noindent Analysts' forecasts are constructed using both proprietary data and private judgement, only rarely being made available publicly. This paper asks a narrower question: How accurately can the natural gas change be nowcast using free, easily accessible data?
+
+\vspace{1em}
+\noindent This paper employs a two-stage machine learning approach designed to minimise the mean squared error of the nowcast. Accuracy is reported as mean absolute error for ease of interpretation, reported in billions of cubic feet (Bcf). The model uses a variety of sources including: weather data, power grid generation, LNG export capacity, gas prices, number of rigs actively drilling, and storage history.
+
+\vspace{1em}
+\noindent In the first stage, a ridge regression captures the broadly linear relationship between the inputs and the storage change. The model penalises large coefficients to stabilise estimates under collinearity, a frequent problem this approach initially faced when neighbouring cities experienced similar weather. In the second stage, an XGBoost model is fitted to the residuals of the ridge regression, learning the non-linear effects and interactions a linear model misses, such as seasonal variations in the effects of weather. The final nowcast uses XGBoost to predict the ridge regression's expected directional miss for a given week, then adds this to the first stage. This combines the strengths of both models; the linear model can be reasonably extrapolated to extreme weather conditions, while the tree stage refines the estimate within a range of past experience.
 
 \section{Data and timing}
 % Sources, what is known when, and how the backtest respects that.
+The model draws on over 17.6 million raw observations, mainly hourly grid data and daily weather recordings, aggregated to 881 weekly observations of 99 inputs. Thus, the live model is trained on 80,776 data points, with backtests using purely the weeks prior to each estimation. These 99 inputs consist of:
+
+\vspace{1em} \textbf{1. Daily temperature by city:} This data includes Heating Degree Days (HDD) and Cooling Degree Days (CDD) for 24 US cities, summing to 48 inputs. HDD and CDD are defined as the difference between the daily average temperature and 65°F like so:
+\begin{equation}
+  \mathrm{HDD}_{c,t} = \sum_{d \in t} \max\left(0,\; 65 - T_{c,d}\right),
+  \qquad
+  \mathrm{CDD}_{c,t} = \sum_{d \in t} \max\left(0,\; T_{c,d} - 65\right)
+  \label{eq:degreedays}
+\end{equation}
+where $T_{c,d}$ is the average temperature (\textdegree F) in city $c$ on day $d$,
+summed over the seven days of storage week $t$. As such, HDD and CDD are mutually exclusive for a given city. The rationale behind using both is that electricity demand is lowest at around 65°F, where the costs of heating or cooling are at their lowest, therefore modelling the two enables the model to differentiate between demand for heating and cooling. This is significant because heating demand comes primarily from residential and commercial properties, while cooling weights come from power plant gas use. The cities selected by region include:
+\begin{description}
+  \item[East:] New York, Boston, Philadelphia, Pittsburgh, Washington DC,
+    Atlanta, Miami
+  \item[Midwest:] Chicago, Detroit, Columbus, Indianapolis, Minneapolis,
+    Milwaukee, St Louis
+  \item[South Central:] Kansas City, Houston, Dallas, Oklahoma City
+  \item[Mountain:] Denver, Salt Lake City, Phoenix
+  \item[Pacific:] Los Angeles, San Francisco, Seattle
+\end{description}
+The 24 cities were chosen to cover each EIA storage region and the main centres of heating and power-sector gas demand; city weights, fitted from state consumption data and the storage record, determine how much each city contributes. Alternative city sets were not tested.
+
+\vspace{1em} \textbf{2. Weighted weather totals:} To account for xxx, the model includes national and regional weighted averages using the fitted weights:
+\begin{equation}
+  \mathrm{HDD}^{R}_t = \frac{\sum_{c \in R} w^{H}_c \,\mathrm{HDD}_{c,t}}{\sum_{c \in R} w^{H}_c},
+  \qquad
+  \mathrm{CDD}^{R}_t = \frac{\sum_{c \in R} w^{C}_c \,\mathrm{CDD}_{c,t}}{\sum_{c \in R} w^{C}_c}
+  \label{eq:weighted}
+\end{equation}
+where $R$ is either the full set of 24 cities (the national total) or the cities of one EIA storage region, and $w^{H}_c$ and $w^{C}_c$ are city $c$'s heating and cooling weights. For the national totals, the model also receives the previous week's value, the week-on-week change, and the deviation from the same week's average over the previous five years.
+
+\vspace{1em} \textbf{3. US Wind and Solar:} Wind and solar conditions enter as two supplementary weather-based inputs: each city's daily maximum wind speed at 10m above ground level and its daily total of incoming solar radiation, averaged over the storage week and combined with fixed weights into national averages (further information can be found in the appendices). Windier, sunnier weather raises renewable output, reducing gas demand, therefore these are included as rough proxies for gas power demand.
 
 \section{Method}
 % Ridge base + XGBoost on residuals \citep{chen2016}; national and regional
