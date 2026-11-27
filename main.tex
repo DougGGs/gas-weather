@@ -37,7 +37,7 @@ The US Energy Information Administration's weekly report of the change in natura
 In 2025, natural gas accounted for 36\% of energy consumption within the United States \citep{eia_energyfacts}, making it the second-largest primary energy source nationwide and comfortably the top source for electricity generation. Production runs at a fairly steady rate throughout the year while demand fluctuates seasonally, peaking in winter with heating and increasingly in summer with air conditioning. To manage this, gas is pumped into underground storage reservoirs when demand is lower and withdrawn when demand is higher. The net change in this amount is among the clearest signals of supply and demand for natural gas, materially affecting futures pricing.
 
 \vspace{1em}
-\noindent The largest exchange platform is the New York Mercantile Exchange (NYMEX), which hosts the benchmark Henry Hub Natural Gas Futures Contract. On any given trading day, over 400,000 contracts are traded for an estimated daily value traded of c\$12bn \citep{cme_natgas}. Alongside this, investors without a futures account can trade through ETFs such as UNG. Prices shift depending on the magnitude of the difference between the EIA's figure and the analysts' consensus published beforehand. A surprise of one standard deviation moves front-month futures by about 1\%, most of this within 15 minutes of the release \citep{linn2017}. Reporting days are so critical that over more than half of the annual return of holding natural gas futures is earned on storage reporting days \citep{prokopczuk2021}. Understanding and predicting this surprise is therefore vital to successfully navigating the gas futures market.
+\noindent The largest exchange platform is the New York Mercantile Exchange (NYMEX), which hosts the benchmark Henry Hub Natural Gas Futures Contract. On any given trading day, over 400,000 contracts are traded for an estimated daily value traded of c\$12bn \citep{cme_natgas}. Alongside this, investors without a futures account can trade through ETFs such as UNG. Prices shift depending on the magnitude of the difference between the EIA's figure and the analysts' consensus published beforehand. A surprise of one standard deviation moves front-month futures by about 1\%, most of this within 15 minutes of the release \citep{linn2017}. Reporting days are so critical that over half of the annual return of holding natural gas futures is earned on storage reporting days \citep{prokopczuk2021}. Understanding and predicting this surprise is therefore vital to successfully navigating the gas futures market.
 
 \vspace{1em}
 \noindent Analysts' forecasts are constructed using both proprietary data and private judgement, only rarely being made available publicly. This paper asks a narrower question: How accurately can the natural gas change be nowcast using free, easily accessible data?
@@ -50,7 +50,7 @@ In 2025, natural gas accounted for 36\% of energy consumption within the United 
 
 \section{Data and timing}
 % Sources, what is known when, and how the backtest respects that.
-The model draws on over 17.6 million raw observations, mainly hourly grid data and daily weather recordings, aggregated to 881 weekly observations of 99 inputs. Thus, the live model is trained on 80,776 data points, with backtests using purely the weeks prior to each estimation. These 99 inputs consist of:
+The model draws on over 17.6 million raw observations gathered between January 2009 and November 2026, mainly hourly grid data and daily weather recordings, aggregated to 881 weekly observations of 99 inputs. Thus, the live model is trained on 80,776 data points, with backtests using purely the weeks prior to each estimation. These 99 inputs consist of:
 
 \vspace{1em} \textbf{1. Daily temperature by city:} This data includes Heating Degree Days (HDD) and Cooling Degree Days (CDD) for 24 US cities, summing to 48 inputs. HDD and CDD are defined as the difference between the daily average temperature and 65°F like so:
 \begin{equation}
@@ -81,11 +81,31 @@ The 24 cities were chosen to cover each EIA storage region and the main centres 
   \mathrm{CDD}^{R}_t = \frac{\sum_{c \in R} w^{C}_c \,\mathrm{CDD}_{c,t}}{\sum_{c \in R} w^{C}_c}
   \label{eq:weighted}
 \end{equation}
-where $R$ is either the full set of 24 cities (the national total) or the cities of one EIA storage region, and $w^{H}_c$ and $w^{C}_c$ are city $c$'s heating and cooling weights. For the national totals, the model also receives the previous week's value, the week-on-week change, and the deviation from the same week's average over the previous five years.
+where $R$ is either the full set of 24 cities (the national total) or the cities of one EIA storage region, and $w^{H}_c$ and $w^{C}_c$ are city $c$'s heating and cooling weights. For the national totals, the model also receives the previous week's value, the week-on-week change, and the deviation from the same week's average over the previous five years. These account for 18 of the model's inputs, with 12 being HDD and CDD for the five regional averages and nationally, and 6 being the national-level data.
 
-\vspace{1em} \textbf{3. US Wind and Solar:} Wind and solar conditions enter as two supplementary weather-based inputs: each city's daily maximum wind speed at 10m above ground level and its daily total of incoming solar radiation, averaged over the storage week and combined with fixed weights into national averages (further information can be found in the appendices). Windier, sunnier weather raises renewable output, reducing gas demand, therefore these are included as rough proxies for gas power demand.
+\vspace{1em} \textbf{3. US Wind and Solar:} Wind and solar conditions enter as two supplementary weather-based inputs: each city's daily maximum wind speed at 10m above ground level and its daily total of incoming solar radiation, averaged over the storage week and combined with fixed weights into national averages (further information can be found in the appendices). Windier, sunnier weather raises renewable output, reducing gas demand, therefore these are included as rough proxies for gas power demand. They compose 2 of the model's inputs.
 
-\vspace{1em} \textbf{4. US Wind and Solar:}
+\vspace{1em} \textbf{4. Power grid generation:} EIA-930 provides an hourly record of the US power grid in which every balancing authority (about 65 grid operators) reports its electricity demand and how much each fuel generated. The data downloaded contributes 11 inputs to the model, which are:
+\begin{itemize}
+  \setlength{\itemsep}{0pt}
+  \setlength{\parskip}{0pt}
+  \item Gas generation: electricity generated by gas-fired power plants.
+  \item Coal, nuclear, wind and solar generation: electricity generated by each source (four inputs).
+  \item Total demand: electricity consumed across the grid (load).
+  \item Gas burned for power: gas generation converted to Bcf, assuming a typical fleet heat rate of 7.4\,MMBtu per MWh.
+  \item Gas share: gas generation as a share of total demand.
+  \item Renewables share: wind and solar generation as a share of total demand.
+  \item Weekly change in gas generation: gas generation minus the previous week's.
+  \item Annual change in gas generation: gas generation minus the same week a year earlier.
+\end{itemize}
+
+\noindent The dataset begins in July 2018, before the model's starting point of January 2016. For earlier weeks, these inputs are missing.
+
+\vspace{1em} \textbf{5. Rig count:} The gas rig count (Baker Hughes, via EIA) enters as its latest published level, its 26-week change and its year-on-year change. Each monthly figure is used only from the end of the second month after it refers to, matching when the EIA publishes it. An increased rig count results in more wells and thus higher production in the coming months as production ramps up. The 6-month and past year estimates are included to account for the ramp-up process. It must be noted that the EIA only publishes each monthly figure around two months later, each value is used only from the second month after the month it refers to.
+
+\vspace{1em} \textbf{6. LNG exports:} The EIA publishes the LNG-carrying capacity of ships leaving US ports on Thursday for the previous seven days using Bloomberg shipping data. The data has two sources: the Natural Gas Weekly Update archive between 2016 and 2026, and following the report's discontinuation, the Weekly Storage Report Supplement. The data is used for 3 inputs: Bcf of LNG ship capacity that left US ports this week to reflect current export demand; the increase/decrease relative to the prior week to adjust for sudden demand shocks; and the difference from the four-week average to indicate large deviations from the recent normal level.
+
+\vspace{1em} \textbf{7. Storage history:} The model includes 6 inputs relating to past storage change data. The first two include last week's change and the change two weeks prior to account for persistency in storage change relating to weather systems and carry-on from production and exports. The third is the average change in the calendar week over the past five years, which serves as a baseline for this time of year, supplemented by the fourth input, last week's deviation from its five-year average. This indicates whether recent market conditions are running tighter or looser than usual while also controlling for regular seasonality. Finally, the fifth and sixth inputs include last week's total storage level alongside last week's level relative to the five-year average.
 
 \section{Method}
 % Ridge base + XGBoost on residuals \citep{chen2016}; national and regional
