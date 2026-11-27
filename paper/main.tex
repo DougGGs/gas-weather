@@ -72,6 +72,8 @@ summed over the seven days of storage week $t$. As such, HDD and CDD are mutuall
 \end{description}
 The 24 cities were chosen to cover each EIA storage region and the main centres of heating and power-sector gas demand; city weights, fitted from state consumption data and the storage record, determine how much each city contributes. Alternative city sets were not tested.
 
+\noindent \vspace{1em} Historical weather, up to a week before each run, was obtained from Open-Meteo's historical weather API, while forecast data uses an ensemble of forecasts from the US National Weather Service (GFS) and the European Centre for Medium-Range Weather Forecasts (ECMWF), also accessed through Open-Meteo.
+
 \vspace{1em} \textbf{2. Weighted weather totals:} To account for xxx, the model includes national and regional weighted averages using the fitted weights:
 \begin{equation}
   \mathrm{HDD}^{R}_t = \frac{\sum_{c \in R} w^{H}_c \,\mathrm{HDD}_{c,t}}{\sum_{c \in R} w^{H}_c},
@@ -82,6 +84,8 @@ The 24 cities were chosen to cover each EIA storage region and the main centres 
 where $R$ is either the full set of 24 cities (the national total) or the cities of one EIA storage region, and $w^{H}_c$ and $w^{C}_c$ are city $c$'s heating and cooling weights. For the national totals, the model also receives the previous week's value, the week-on-week change, and the deviation from the same week's average over the previous five years.
 
 \vspace{1em} \textbf{3. US Wind and Solar:} Wind and solar conditions enter as two supplementary weather-based inputs: each city's daily maximum wind speed at 10m above ground level and its daily total of incoming solar radiation, averaged over the storage week and combined with fixed weights into national averages (further information can be found in the appendices). Windier, sunnier weather raises renewable output, reducing gas demand, therefore these are included as rough proxies for gas power demand.
+
+\vspace{1em} \textbf{4. US Wind and Solar:}
 
 \section{Method}
 % Ridge base + XGBoost on residuals \citep{chen2016}; national and regional
