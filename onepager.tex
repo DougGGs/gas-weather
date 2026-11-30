@@ -29,6 +29,8 @@ Douglas Ancell \hfill Project summary, \today
 
 \vspace{-0.4em}\noindent\rule{\linewidth}{0.4pt}
 
+{\bfseries I used 17.6 million free weather and power grid observations to nowcast US gas reserves within c11\Bcf{} by building an LLM-assisted machine-learning tool.}
+
 \section{Abstract}
 The US Energy Information Administration's weekly report of the change in natural gas storage is among the most closely watched releases in energy markets. Futures prices have historically moved by about 1\% per standard deviation of surprise. This project combines ridge regression with machine learning (XGBoost) to nowcast that change using only free public data, namely weather, power demand, LNG exports and rig counts. Over \BTweeks{} weeks of walk-forward testing (\BTstart{} to \BTend{}), the estimate misses the reported change by \MAEcombined\Bcf{} on average, against \MAEfiveyr\Bcf{} for the five-year average: a reduction of nearly two-thirds (Diebold--Mariano $p$~\DMfiveyrP). A calibrated quantile model puts a range around each estimate; from 2019, its 80\% range contained the reported figure in \CoverXQ\% of weeks. A live test, with pass criteria fixed publicly before the first result, is in progress.
 
@@ -76,9 +78,6 @@ Sum of regional models & \MAEregions \\
 
 \section{Live test}
 Running weekly through March 2027 against targets pre-registered and timestamped before the first result. Each estimate is published before the EIA release.
-
-\section{Explained simply}
-I used 17.6 million free weather and power grid observations to nowcast US gas reserves within c11\Bcf{} by building an LLM-assisted machine-learning tool.
 \end{multicols}
 
 \vspace{-0.6em}
