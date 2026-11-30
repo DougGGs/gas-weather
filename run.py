@@ -418,7 +418,7 @@ def cmd_range():
                label=f"outside the 80% range ({outside.mean():.0%} of weeks)")
     ax.axhline(0, color="grey", lw=0.5)
     ax.set_ylabel("Weekly storage change (Bcf)")
-    ax.set_title("Out-of-sample production estimate with its range, last 3 years")
+    ax.set_title("Out-of-sample production estimate (backtest) with its range, last 3 years")
     ax.legend(frameon=False, ncol=3, loc="upper left")
     fig.tight_layout()
     fig.savefig(config.OUTPUTS / "backtest_range.png", dpi=130)
