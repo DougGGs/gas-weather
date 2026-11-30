@@ -1,0 +1,87 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[margin=1.4cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{multicol}
+\usepackage{titlesec}
+
+\graphicspath{{figures/}}
+\input{numbers}
+\newcommand{\Bcf}{\,Bcf}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.4em}
+\setlist{nosep,leftmargin=1.2em}
+\titleformat{\section}{\normalsize\bfseries}{}{0pt}{}
+\titlespacing*{\section}{0pt}{0.6em}{0.2em}
+
+\begin{document}
+
+{\Large\bfseries Nowcasting US Natural Gas Storage with Machine Learning}\\[0.2em]
+{\large Evidence from free public data}\\[0.3em]
+Douglas Ancell \hfill Project summary, \today
+
+\vspace{-0.4em}\noindent\rule{\linewidth}{0.4pt}
+
+\section{Abstract}
+The US Energy Information Administration's weekly report of the change in natural gas storage is among the most closely watched releases in energy markets. Futures prices have historically moved by about 1\% per standard deviation of surprise. This project combines ridge regression with machine learning (XGBoost) to nowcast that change using only free public data, namely weather, power demand, LNG exports and rig counts. Over \BTweeks{} weeks of walk-forward testing (\BTstart{} to \BTend{}), the estimate misses the reported change by \MAEcombined\Bcf{} on average, against \MAEfiveyr\Bcf{} for the five-year average: a reduction of nearly two-thirds (Diebold--Mariano $p$~\DMfiveyrP). A calibrated quantile model puts a range around each estimate; from 2019, its 80\% range contained the reported figure in \CoverXQ\% of weeks. A live test, with pass criteria fixed publicly before the first result, is in progress.
+
+\begin{multicols}{2}
+\section{Data}
+Over 17.6 million raw observations, aggregated to 881 weeks of 99 inputs (October 2009 onwards), all free and public:
+\begin{itemize}
+  \item \textbf{Weather:} heating and cooling degree days for 24 cities across the five EIA storage regions, weighted by state gas consumption (Open-Meteo; GFS and ECMWF ensembles for the forecast days).
+  \item \textbf{Power grid:} hourly gas, coal, wind and solar generation by balancing authority (EIA-930).
+  \item \textbf{Supply and exports:} gas rig count (Baker Hughes, via EIA) and weekly LNG export capacity (EIA).
+  \item \textbf{Market and history:} past storage changes and levels, Henry Hub spot price, calendar effects.
+\end{itemize}
+Every input is timed to when it was actually published, so the backtest uses no information unavailable at the time.
+
+\section{Method}
+\begin{itemize}
+  \item \textbf{Stage 1, ridge regression:} captures the broadly linear weather--demand relationship and extrapolates sensibly to extreme weather.
+  \item \textbf{Stage 2, XGBoost:} fitted to the ridge residuals to learn non-linear and seasonal effects.
+  \item \textbf{Blend:} 50\% national model, 50\% sum of five regional models.
+  \item \textbf{Ranges:} quantile models with conformal calibration give 80\% and 50\% ranges.
+  \item \textbf{Testing:} walk-forward, refitting each week on prior data only.
+\end{itemize}
+
+\columnbreak
+\section{Key results}
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Estimate & MAE (Bcf) \\
+\midrule
+Five-year average & \MAEfiveyr \\
+National model & \MAEnational \\
+Sum of regional models & \MAEregions \\
+\textbf{Blend (production)} & \textbf{\MAEcombined} \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+  \item Average absolute weekly change: \MeanAbsChange\Bcf; typical miss: \MAEcombined\Bcf.
+  \item Accuracy holds across seasons: \MAEcombinedWinter\Bcf{} in winter, \MAEcombinedSummer\Bcf{} in summer.
+  \item Blending national and regional models improves on either alone (Diebold--Mariano $p$ = \DMblendP).
+  \item 80\% range coverage of \CoverXQ\% and 50\% coverage of \CoverFiftyXQ\% across \RangeWeeks{} weeks.
+  \item Hyperparameter tuning that looked better in-sample was rejected after it underperformed on unseen years.
+\end{itemize}
+
+\section{Live test}
+Running weekly through March 2027 against targets pre-registered and timestamped before the first result. Each estimate is published before the EIA release.
+\end{multicols}
+
+\vspace{-0.6em}
+\begin{center}
+\includegraphics[width=\linewidth,height=6.5cm,keepaspectratio]{backtest_range.png}\\[-0.2em]
+{\small Walk-forward estimates against the reported change, with calibrated 80\% and 50\% ranges.}
+\end{center}
+
+\end{document}
