@@ -2,6 +2,7 @@
 
 \usepackage[margin=2.5cm]{geometry}
 \usepackage[T1]{fontenc}
+\usepackage{array}
 \usepackage{lmodern}
 \usepackage{microtype}
 \usepackage{amsmath,amssymb}
@@ -50,7 +51,11 @@ In 2025, natural gas accounted for 36\% of energy consumption within the United 
 
 \section{Data and timing}
 % Sources, what is known when, and how the backtest respects that.
-The model draws on over 17.6 million raw observations gathered between January 2009 and November 2026, mainly hourly grid data and daily weather recordings, aggregated to 881 weekly observations of 99 inputs. Thus, the live model is trained on 80,776 data points, with backtests using purely the weeks prior to each estimation. These 99 inputs consist of:
+The model draws on over 17.6 million raw observations gathered between January 2009 and November 2026, mainly hourly grid data and daily weather recordings, aggregated to 881 weekly observations of 99 inputs. Thus, the live model is trained on 80,776 data points, with backtests using purely the weeks prior to each estimation.
+
+\vspace{1em} \noindent \textbf{The Output:} The model targets the US EIA's weekly publication of the change in natural gas storage for the week ending Friday, measured in billions of cubic feet (Bcf), with a positive reading corresponding to a net gas injection, and a negative reading meaning net withdrawals. The result is typically published the following Thursday, but may occasionally be published earlier for holidays such as thanksgiving. The data is downloaded directly from the EIA website using a sample spanning October 2009 and November 2026 (881 weeks). The EIA also reports the change for each of its five storage regions (East, Midwest, South Central, Mountain and Pacific) which serve as targets for the regional models. It is worth noting that the reading comprises only gas available to withdraw in the 48 mainland US states, excluding Alaska and Hawaii).
+
+\vspace{1em} \noindent \textbf{The Inputs:} The model uses 99 separate independent variables to train and predict, with backtests limited to only using data available at the time of nowcasting. These 99 inputs consist of:
 
 \vspace{1em} \textbf{1. Daily temperature by city:} This data includes Heating Degree Days (HDD) and Cooling Degree Days (CDD) for 24 US cities, summing to 48 inputs. HDD and CDD are defined as the difference between the daily average temperature and 65°F like so:
 \begin{equation}
@@ -83,7 +88,7 @@ The 24 cities were chosen to cover each EIA storage region and the main centres 
 \end{equation}
 where $R$ is either the full set of 24 cities (the national total) or the cities of one EIA storage region, and $w^{H}_c$ and $w^{C}_c$ are city $c$'s heating and cooling weights. For the national totals, the model also receives the previous week's value, the week-on-week change, and the deviation from the same week's average over the previous five years. These account for 18 of the model's inputs, with 12 being HDD and CDD for the five regional averages and nationally, and 6 being the national-level data.
 
-\vspace{1em} \textbf{3. US Wind and Solar:} Wind and solar conditions enter as two supplementary weather-based inputs: each city's daily maximum wind speed at 10m above ground level and its daily total of incoming solar radiation, averaged over the storage week and combined with fixed weights into national averages (further information can be found in the appendices). Windier, sunnier weather raises renewable output, reducing gas demand, therefore these are included as rough proxies for gas power demand. They compose 2 of the model's inputs.
+\vspace{1em} \textbf{3. US wind and solar:} Wind and solar conditions enter as two supplementary weather-based inputs: each city's daily maximum wind speed at 10m above ground level and its daily total of incoming solar radiation, averaged over the storage week and combined with fixed weights into national averages (further information can be found in the appendices). Windier, sunnier weather raises renewable output, reducing gas demand, therefore these are included as rough proxies for gas power demand. They compose 2 of the model's inputs.
 
 \vspace{1em} \textbf{4. Power grid generation:} EIA-930 provides an hourly record of the US power grid in which every balancing authority (about 65 grid operators) reports its electricity demand and how much each fuel generated. The data downloaded contributes 11 inputs to the model, which are:
 \begin{itemize}
@@ -107,9 +112,188 @@ where $R$ is either the full set of 24 cities (the national total) or the cities
 
 \vspace{1em} \textbf{7. Storage history:} The model includes 6 inputs relating to past storage change data. The first two include last week's change and the change two weeks prior to account for persistency in storage change relating to weather systems and carry-on from production and exports. The third is the average change in the calendar week over the past five years, which serves as a baseline for this time of year, supplemented by the fourth input, last week's deviation from its five-year average. This indicates whether recent market conditions are running tighter or looser than usual while also controlling for regular seasonality. Finally, the fifth and sixth inputs include last week's total storage level alongside last week's level relative to the five-year average.
 
+\vspace{1em} \textbf{8. Gas prices:} This group adds 2 inputs, both built using the Henry Hub spot price. The Henry Hub spot price is the daily US benchmark price for natural gas, delivered at a pipeline hub in Louisiana, averaged for each storage week. The first input is the Henry Hub average price for the previous storage week (t-1), while the second is last week's average price less the average price four weeks prior. The model includes pricing because gas consumption is dependent on pricing; lower gas prices mean cheaper gas power, resulting in more consumption and less storage. The four-week change intends to capture pricing momentum, which is intended to capture sustained price increases when the market is under-supplied during cold snap events. Both datasets were downloaded directly from the EIA's daily Henry Hub spot price series, with data used going back to 2009.
+
+\vspace{1em} \textbf{9. Calendar dates:} The final 6 inputs are reserved for data relating to the time of year. The week of the year enters as its sine and cosine,
+\begin{equation}
+  s_t = \sin\!\left(\frac{2\pi\, w_t}{52.18}\right), \qquad
+  c_t = \cos\!\left(\frac{2\pi\, w_t}{52.18}\right),
+  \label{eq:season}
+\end{equation}
+where $w_t$ is the week number of storage week $t$ and 52.18 is the average number of weeks in a year. This places each week on a circle, so the last week of December and the first week of January are treated as adjacent. Four further indicators flag weeks containing Christmas, New Year, Thanksgiving and 4 July, when industrial demand falls. For the other four inputs, we introduce four dummy variables for notable holidays throughout the year. The dummies are set to 1 if a holiday falls within a particular storage week, and 0 otherwise:
+\begin{equation}
+  D^{h}_t =
+  \begin{cases}
+    1 & \text{if holiday } h \text{ falls in storage week } t,\\
+    0 & \text{otherwise.}
+  \end{cases}
+  \label{eq:holiday}
+\end{equation}
+
+\begin{table}[ht]
+\centering
+\caption{Holiday indicators.}
+\label{tab:holidays}
+\begin{tabular}{ll}
+\toprule
+Holiday & Date \\
+\midrule
+New Year & 1 January \\
+Independence Day & 4 July \\
+Thanksgiving & Fourth Thursday of November \\
+Christmas & 25 December \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \section{Method}
 % Ridge base + XGBoost on residuals \citep{chen2016}; national and regional
 % models and the 50/50 blend; city weights; walk-forward refits.
+
+\noindent The methodology seeks to find the most accurate method to combine the 99 inputs above into a weekly estimate of storage change. Given the volume of data available, a statistical approach learned from the historical record was selected, rather than a traditional bottom-up supply and demand model. The approach employs five key steps: 1. the weighting process for each city; 2. the main two-stage model combining ridge regression and XGBoost; 3. fitting separate national and regional models for the final blend; 4. creating uncertainty ranges at 50\% and 80\%; and 5. Walk-forward backtesting from 2016 until today. This section describes how the estimate was produced alongside brief justifications for each step.
+
+\subsection{City Weights}
+
+\noindent One of the most significant areas for optimising existing methods is the introduction of dynamic weighting to the model for each of its 48 city degree days. The mechanism involves starting with initial weights calculated using the EIA's real five-year average consumption data, then adjusting these weights by re-estimating each time the model is refitted on a new training window, with the new weights determined by a penalised, constrained regression.
+
+\vspace{1em} \noindent The EIA publishes annual gas consumption by state, with each state's consumption assigned to the city (or cities) that represent its weather. For example, New Jersey's consumption is 70\% New York and 30\% Philadelphia. In this model, each city's starting weight is its states' 5-year average consumption as a share of the total. Taking Philadelphia as an example, the city represents half of Pennsylvania's consumption (the other half being assigned to Pittsburgh), 30\% of New Jersey's (the remainder to New York) and all of Delaware's. Its residential and commercial consumption is therefore $0.5 \times 387{,}652 + 0.3 \times 383{,}300 + 22{,}518 = 331{,}334$ million cubic feet a year, or 4.1\% of the total across all states, giving it a starting heating weight of 0.041.
+
+\vspace{1em} \noindent During backtesting, the starting weights are refitted at four-week intervals,  only including weeks before that block. This results in a total of 140 refits between 2016 to 2026. The refitted city weights for the ridge regression stage of the model are calculated using a penalised, constrained regression with the following controls:
+
+\begin{itemize}\itemsep0em
+  \item \textbf{Last week's change:} During testing, it became clear that storage changes persist between weeks as production exports, and weather systems tend to carry over. This "momentum" differs from city to city, so last week's change is controlled for to prevent momentum-related changes from being attributed to cities
+  \item \textbf{Seasonal normal change:} The five-year average change for the same week provides a suitable baseline for the time of year, so city weights are not changed simply for exhibiting regular seasonality
+  \item \textbf{Time of year (sine and cosine):} This is an extension of the seasonal normal, capturing smoother seasonal effects not driven by temperature, such as maintenance periods and seasonal industrial demand.
+  \item \textbf{Christmas and Thanksgiving indicators:} Lastly, industrial and commercial demand falls around Christmas and Thanksgiving. The model was previously mistaking this drop for a weather effect, which was eliminated upon adding dummy variables for the two holidays.
+\end{itemize}
+
+\vspace{1em} \noindent The regression equation is a regular OLS optimisation with two changes. First, it introduces a penalty system, applied strictly to city weights. The penalty component is added to the OLS minimisation and functions as such:
+
+\begin{equation*}
+  \lambda n \,\bigl\lVert \theta - \theta^{0} \bigr\rVert^{2}
+\end{equation*}
+where $\theta$ is the vector of 48 city coefficients, $\theta^{0}$ represents their consumption-based starting values (as discussed above), $n$ denotes the number of training weeks and $\lambda$ indicates the strength of the penalty. The OLS optimisation minimises the whole equation, meaning that larger absolute differences between the estimated coefficients and their starting values incur a larger penalty. This means that a city's weight only changes substantially when the data clearly supports it having greater predictive power than a simple consumption-based model. Scaling by $n$ keeps the penalty comparable as the training window grows. $\lambda$ is selected from eleven values between 0.01 and 1{,}000 by mean absolute error on the final 104 weeks of each training window.
+
+\vspace{1em} \noindent Second, the coefficients are constrained to be non-positive ($\theta \le 0$), so that additional heating or cooling degree days in any city can only reduce the storage change, never increase it. This constraint is necessary because of the high correlation in weather data between neighbouring cities. Without this constraint, the regression would frequently offset a large negative coefficient on one city against a positive coefficient on a neighbouring city. This wouldn't affect the model's fit, but the resulting weights were both unrealistic and also highly unstable between refits, having a 45\% larger spread on average with 14.6\% of weights being negative.
+
+\vspace{1em} \noindent The full equation is thus:
+
+\begin{equation}
+  \min_{\theta,\,\gamma}\;
+  \sum_{t}\Bigl(y_t - \sum_{c}\theta^{H}_{c}\,\mathrm{HDD}_{c,t}
+  - \sum_{c}\theta^{C}_{c}\,\mathrm{CDD}_{c,t} - \gamma^{\top}x_t\Bigr)^{2}
+  + \lambda n \,\bigl\lVert \theta - \theta^{0} \bigr\rVert^{2},
+  \qquad \theta \le 0,
+  \label{eq:cityweights}
+\end{equation}
+where $y_t$ is the storage change in week $t$; $\theta^{H}_{c}$ and $\theta^{C}_{c}$ are city $c$'s heating and cooling coefficients, which together make up $\theta$; and $x_t$ contains the controls listed above and a constant, with coefficients $\gamma$. $\theta^{0}$, $\lambda$ and $n$ are as defined above. The weights are then normalised by dividing each weight by the sum of all weights for HDD and CDD, ensuring that $\sum_{c} w_{c} = 1$ like so:
+\begin{equation}
+  w^{H}_{c} = \frac{\theta^{H}_{c}}{\sum_{c'}\theta^{H}_{c'}},
+  \qquad
+  w^{C}_{c} = \frac{\theta^{C}_{c}}{\sum_{c'}\theta^{C}_{c'}}.
+  \label{eq:normweights}
+\end{equation}
+
+\subsection{Two-stage model}
+
+\noindent The two-stage model encompasses the core predictive mechanism of the model: a ridge regression followed by XGBoost trained on its residuals.
+
+\vspace{1em} \noindent \textbf{Stage 1: Ridge Regression:} The first stage uses a small set of 13 of the 99 model inputs, which include:
+\begin{itemize}\itemsep0em
+  \item \textbf{Weather (6):} national HDD and CDD; their values in the previous week; and their deviations from the five-year normal.
+  \item \textbf{Storage (3):} the previous week's storage change; the seasonal normal change; and storage relative to its five-year average.
+  \item \textbf{Calendar (4):} the sine and cosine of the week of the year; and the Christmas and Thanksgiving indicators.
+\end{itemize}
+
+\vspace{1em} \noindent The ridge regression is intended to capture the linear, weather-dependent portion of the gas storage change. As, such, we include fewer variables to avoid multicollinearity, a problem this method initially encountered when including cities with close geographic proximity within the ridge regression. Including other inputs such as price variables, rig count, or LNG export capacity proved distortive; these variables all exhibit non-linear impacts on storage, so they were excluded from the first stage.
+
+\vspace{1em} \noindent The equation for the first stage is as follows:
+\begin{equation}
+  y_t = \beta_0 + \sum_{j=1}^{13} \beta_j z_{j,t} + \varepsilon_t,
+  \label{eq:ridge}
+\end{equation}
+where $y_t$ is the storage change in week $t$, $z_{j,t}$ are the 13 standardised inputs, $\beta_0$ is the intercept and $\varepsilon_t$ the error. The coefficients are estimated by ridge regression:
+\begin{equation}
+  \hat{\beta} = \arg\min_{\beta_0,\,\beta}\;
+  \sum_{t}\Bigl(y_t - \beta_0 - \sum_{j=1}^{13}\beta_j z_{j,t}\Bigr)^{2}
+  + \alpha \sum_{j=1}^{13}\beta_j^{2},
+  \label{eq:ridgeloss}
+\end{equation}
+where the second term penalises large coefficients, and the penalty strength $\alpha$ is chosen from 33 values between $10^{-5}$ and $10^{3}$ by leave-one-out cross-validation within the training window. This shrinks the coefficients towards zero, so an input will only receive a large coefficient when signals are exceptionally strong.
+
+\vspace{1em} \noindent Ridge regression alone achieves a mean absolute error of 13.38\Bcf{} in the backtest, capturing about 90\% of the improvement over the five-year average. The first stage exhibits an $R^2$ of 96.7\%, delivering about an 18\Bcf{} improvement over the five-year average.
+
+\vspace{1em} \noindent \textbf{Stage 2: XGBoost:} The second stage collects the residuals from the ridge regression uses them to train XGBoost. The residuals are defined as:
+\begin{equation}
+  r_t = y_t - \hat{y}^{\mathrm{ridge}}_t,
+  \label{eq:resid}
+\end{equation}
+The model uses all 99 inputs to adjust its predictions through XGBoost. XGBoost builds its prediction from a sequence of small decision trees, with each tree splitting the data by thresholds. For instance, the threshold might be that national Heating Degree Days > 10, in which case the model assigns a "correction" to the data on either side of that tree that minimizes the expected error. The threshold selected is the threshold where the error is the smallest. Trees are added sequentially and are each fitted to the errors of previous trees, making each branch a refinement of previous splits. The above approach is conducive to the available data for the following five reasons:
+\begin{itemize}\itemsep0em
+  \item \textbf{Non-causality:} The aim of this paper is to generate the most accurate ahead-of-time prediction of the US EIA's weekly gas storage change release, not to provide causal influence. Therefore, a high-performing and more flexible model with parameters that are not interpretable is acceptable.
+  \item \textbf{Non-linearity:} Decision trees capture thresholds and non-linear interactions without specifying them in advance, such as weather effects that vary with the season or power-sector gas burn that depends on both temperature and price. This means the model is not constrained to purely linear relationships and captures non-linear variational patterns among the inputs more comfortably.
+  \item \textbf{Multicollinearity:} Much of the inputs, particularly temperature data for neighbouring cities, exhibit strong multicollinearity. XGBoost deals with this better than traditional OLS estimation. The trees are largely unaffected by multicollinearity because each tree uses whichever of the correlated inputs reduces error the most. The introduction of a penalty on leaf values serves to further limit overfitting.
+  \item \textbf{Missing data:} XGBoost handles missing values with what its authors call "sparsity-aware split finding" \citep{chen2016}. At each split during training, the tree considers a threshold, sorts the weeks that have a value on that threshold, and then attempts sending all the weeks with a missing value down one branch, then down the other, and measuring the error reduction each way; it then keeps whichever direction works better as the split's default direction. This means that no weeks are discarded for missing data and no values are needed to be replicated or faked. Although the datasets used for this paper are relatively complete, this is particularly useful for earlier years, such as power grid inputs prior to 2018, LNG exports prior to 2016, and start-up gaps for 5-year averages (a same-week comparison needs at least one prior year).
+  \item \textbf{Practicality:} XGBoost is fast enough to refit every four weeks across the backtest without the need to rescale inputs and it is widely accepted for working with tabular data of this nature.
+\end{itemize}
+
+\vspace{1em} \noindent The XGBoost settings were set conservatively to limit overfitting given 99 inputs and around 900 weeks of data (Table~\ref{tab:xgbparams}). A formal tuning search was attempted to improve fit, but performed worse on unseen years and was ultimately rejected (Section~\ref{sec:didnotwork}).
+
+\begin{table}[ht]
+\centering
+\caption{XGBoost settings and their purpose.}
+\label{tab:xgbparams}
+{\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}l r >{\raggedright\arraybackslash}p{8.5cm}@{}}
+\toprule
+\textbf{Setting} & \textbf{Value} & \textbf{Purpose} \\
+\midrule
+Number of trees & 600 & Combined with a low learning rate, the model learns gradually across multiple trees, suitable for the large volume of data and inputs. \\
+\addlinespace
+Learning rate ($\eta$) & 0.03 & Scales down each tree's contribution, so no single tree dominates. \\
+\addlinespace
+Maximum depth & 4 & Each tree combines at most four conditions, enabling seasonal weather interactions without fitting patterns around brief hot and cold spells. \\
+\addlinespace
+Minimum leaf weight & 3 & A split is made only if each group carries 3 weeks, offering robustness against one or two unusual weeks. \\
+\addlinespace
+Row sampling & 0.8 & Each tree sees a random 80\% of weeks creating variation and preventing single trees from dominating. \\
+\addlinespace
+Column sampling & 0.7 & Each tree sees a random 70\% of inputs, protecting against a  dominant input. \\
+\addlinespace
+L2 penalty ($\lambda$) & 1.0 & Offers a penalty for large ridge alterations similarly to ther ridge regression penalty. This ensures the model needs to earn all its predictions. \\
+\addlinespace
+Loss & Squared error & Matches the ridge stage, so both stages minimise the same objective. \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\vspace{1em} \noindent \textbf{Combining Stages 1 and 2:} The two stages are combined by adding the ridge regression's estimate directly to the residual predicted using XGBoost like so:
+
+\begin{equation}
+  \hat{y}_t = \hat{y}^{\mathrm{ridge}}_t + \hat{r}^{\mathrm{XGB}}_t.
+  \label{eq:twostage}
+\end{equation}
+
+\vspace{1em} \noindent Both stages are fitted using the same training window, with the ridge regression running first, then XGBoost over that. Stage 1 therefore supplies the main estimate and the bulk of the accuracy, while XGBoost adjusts it for any non-linearity. The combined model is both more accurate in testing and a more appropriate match for the data.
+
+\subsection{National and Regional Models}
+
+\vspace{1em} \noindent The methodology described above pertains to the National Model. The National Model uses all 99 inputs; the main 13 for the ridge regression, and the XGBoost stage using all 99, with the weather totals fitted according to the City weights in Section (Section~\ref{sec:}).. 
+
+\begin{table}[ht]
+\centering
+\caption{Walk-forward accuracy of each stage, national model, \BTstart{} to \BTend{}.}
+\label{tab:stages}
+\begin{tabular}{lrr}
+\toprule
+Estimate & MAE (Bcf) & $R^2$ (\%) \\
+\midrule
+Five-year average & 31.36 & 78.1 \\
+Ridge only & 13.38 & 96.7 \\
+Ridge + XGBoost & 11.33 & 97.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \section{Results}
 % Point accuracy vs benchmarks, with Diebold--Mariano tests
