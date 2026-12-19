@@ -49,7 +49,7 @@ In 2025, natural gas accounted for 36\% of energy consumption within the United 
 \vspace{1em}
 \noindent In the first stage, a ridge regression captures the broadly linear relationship between the inputs and the storage change. The model penalises large coefficients to stabilise estimates under collinearity, a frequent problem this approach initially faced when neighbouring cities experienced similar weather. In the second stage, an XGBoost model is fitted to the residuals of the ridge regression, learning the non-linear effects and interactions a linear model misses, such as seasonal variations in the effects of weather. The final nowcast uses XGBoost to predict the ridge regression's expected directional miss for a given week, then adds this to the first stage. This combines the strengths of both models; the linear model can be reasonably extrapolated to extreme weather conditions, while the tree stage refines the estimate within a range of past experience.
 
-\section{Data and timing}
+\section{Data and timing}\label{sec:data}
 % Sources, what is known when, and how the backtest respects that.
 The model draws on over 17.6 million raw observations gathered between January 2009 and November 2026, mainly hourly grid data and daily weather recordings, aggregated to 881 weekly observations of 99 inputs. Thus, the live model is trained on 80,776 data points, with backtests using purely the weeks prior to each estimation.
 
@@ -152,7 +152,7 @@ Christmas & 25 December \\
 
 \noindent The methodology seeks to find the most accurate method to combine the 99 inputs above into a weekly estimate of storage change. Given the volume of data available, a statistical approach learned from the historical record was selected, rather than a traditional bottom-up supply and demand model. The approach employs five key steps: 1. the weighting process for each city; 2. the main two-stage model combining ridge regression and XGBoost; 3. fitting separate national and regional models for the final blend; 4. creating uncertainty ranges at 50\% and 80\%; and 5. Walk-forward backtesting from 2016 until today. This section describes how the estimate was produced alongside brief justifications for each step.
 
-\subsection{City Weights}
+\subsection{City Weights}\label{sec:cityweights}
 
 \noindent One of the most significant areas for optimising existing methods is the introduction of dynamic weighting to the model for each of its 48 city degree days. The mechanism involves starting with initial weights calculated using the EIA's real five-year average consumption data, then adjusting these weights by re-estimating each time the model is refitted on a new training window, with the new weights determined by a penalised, constrained regression.
 
@@ -278,7 +278,22 @@ Loss & Squared error & Matches the ridge stage, so both stages minimise the same
 
 \subsection{National and Regional Models}
 
-\vspace{1em} \noindent The methodology described above pertains to the National Model. The National Model uses all 99 inputs; the main 13 for the ridge regression, and the XGBoost stage using all 99, with the weather totals fitted according to the City weights in Section (Section~\ref{sec:}).. 
+\vspace{1em} \noindent The methodology described above pertains to the National Model. The National Model uses all 99 inputs; the main 13 for the ridge regression, and the XGBoost stage using all 99, with the weather totals fitted according to the City weights in Section~\ref{sec:cityweights}. This is then blended with smaller models for each of the five major regions (East, Midwest, South Central, Mountain, Pacific). These models operate identically to the national model, but with three distinct differences:
+\begin{enumerate}\itemsep0em
+  \item \textbf{Target value:} Each regional model predicts the weekly storage change for that region; for instance, Midwest will predict the US EIA weekly storage change for the Midwest region only.
+  \item \textbf{Weighting using the region's own cities:} The inputs corresponding to "national" HDD and CDD are replaced by totals for only cities in that region. Continuing with our Midwest example, this includes Chicago, Detroit, Columbus, Indianapolis, Minneapolis, Milwaukee and St Louis. The total value uses consumption-based starting weights rather than fitted weights because there are fewer cities in each region. For correlated neighbouring cities, the regression often ended up setting one city to zero and thus compromising the model, particularly in Mountain and Pacific, which have only three cities each.
+  \item \textbf{Independent storage history:} The variables using past EIA weekly storage changes, specifically the six labelled "Storage history" in Section~\ref{sec:data} are recalculated from each region's storage history. The national storage history inputs are additionally included giving each regional model 105 total inputs.
+\end{enumerate}
+
+\vspace{1em} \noindent The regional models were tested because gas demand in each region typically responds to different inputs. For example, heating demand is much greater in the East and Midwest, while South Central storage is much more dependent on cooling, past prices and LNG exports. This both makes use of the US EIA's regional storage change forecasts and adds detail and granularity to the model that a national aggregate would miss.
+
+\vspace{1em} \noindent The predicted change for each of the five regional models are totalled to give an alternative, bottom-up estimate for the national storage change. We then blend this with the national average at a pure 50/50 weighting to arrive at our final estimation of the US EIA weekly gas storage change. The final equation is therefore:
+\begin{equation}
+  \hat{y}^{\mathrm{blend}}_t = 0.5\,\hat{y}^{\mathrm{national}}_t + 0.5\sum_{r=1}^{5}\hat{y}^{(r)}_t,
+  \label{eq:blend}
+\end{equation}
+where $\hat{y}^{(r)}_t$ is the estimate for region $r$. The 50/50 weighting was selected over a more optimised weight for two reasons: first, choosing weights based on which combination provided the best backtest result is not academic and makes the results look better. Second, as you will see in Section~\ref{sec:results}, both the national and regional model have almost identical accuracy regardless. Thus, following on from \cite{smith2009}'s work on the forecast combination puzzle, equal weights often outperform "optimal" estimated weights in practice because estimating the weights introduces noise that tends to outweigh the small theoretical gain.
+
 
 \begin{table}[ht]
 \centering
@@ -295,7 +310,7 @@ Ridge + XGBoost & 11.33 & 97.6 \\
 \end{tabular}
 \end{table}
 
-\section{Results}
+\section{Results}\label{sec:results}
 % Point accuracy vs benchmarks, with Diebold--Mariano tests
 % \citep{diebold1995} using Newey--West variances \citep{newey1987}.
 
@@ -328,7 +343,7 @@ Blend (production) & \MAEcombined \\
 \label{fig:range}
 \end{figure}
 
-\section{What did not work}
+\section{What did not work}\label{sec:didnotwork}
 % Tuning that overfit (national MAE \TuneNatCurrent{} vs \TuneNatTuned{} on
 % unseen years, $p$ \TuneNatP), the blend-weight puzzle \citep{smith2009},
 % dropped features.
