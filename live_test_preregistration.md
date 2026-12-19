@@ -45,3 +45,7 @@ The test period is winter, when errors are larger, so the expectations come from
   3. a real drop in accuracy.
   Each is reported with what was found.
 - **Results are reported however they come out.**
+
+## Changes made during the test
+
+- **7 December 2026 (committed 19 December):** `scripts/daily.py` and its scheduled task now run without a console window. Closing that window had been stopping the daily run before it finished. This changes only how the run is launched: the data, model, settings and estimates are unaffected, and no scored week was missed.
