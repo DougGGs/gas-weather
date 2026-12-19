@@ -294,6 +294,20 @@ Loss & Squared error & Matches the ridge stage, so both stages minimise the same
 \end{equation}
 where $\hat{y}^{(r)}_t$ is the estimate for region $r$. The 50/50 weighting was selected over a more optimised weight for two reasons: first, choosing weights based on which combination provided the best backtest result is not academic and makes the results look better. Second, as you will see in Section~\ref{sec:results}, both the national and regional model have almost identical accuracy regardless. Thus, following on from \cite{smith2009}'s work on the forecast combination puzzle, equal weights often outperform "optimal" estimated weights in practice because estimating the weights introduces noise that tends to outweigh the small theoretical gain.
 
+\subsection{Forecast ranges}\label{sec:ranges}
+\noindent A single estimate gives no indication of how uncertain it is, and some weeks, such as holidays and cold snaps, exhibit greater variance. Each estimate is therefore published with an asymmetrical 50\% and an 80\% range. This allows the range to stretch further to the upside or downside during specific conditions where the downside may be more uncertain than the upside, or vice-versa.
+
+\vspace{1em} \noindent To calculate these confidence intervals, a separate XGBoost model is fitted to the blend's past out-of-sample errors, $e_t = y_t - \hat{y}^{\mathrm{blend}}_t$. Rather than predicting the average error, it uses quantile regression \citep{koenker1978} to predict the 10th, 25th, 75th and 90th percentiles. The regression's 19 inputs include the most prevalent sources of error from among the existing dataset: weather, time of year, holidays, recent storage conditions, the change in LNG exports, the size and direction of recent errors, the estimate itself, and the gap between the national and regional estimates. The model is deliberately small, with trees of at most two conditions, because only one error is available per week.
+
+\vspace{1em} \noindent Second, the width is corrected using conformal calibration \citep{romano2019}. The ranges from up to 104 previous weeks are compared with the reported figures, and an adjustment $a$ is chosen such that each interval contains the intended share of variables. The 80\% range is then
+\begin{equation}
+  \left[\, \hat{y}^{\mathrm{blend}}_t + \hat{q}^{\,0.10}_t - a,\;\; \hat{y}^{\mathrm{blend}}_t + \hat{q}^{\,0.90}_t + a \,\right],
+  \label{eq:range}
+\end{equation}
+where $\hat{q}^{\,0.10}_t$ and $\hat{q}^{\,0.90}_t$ are the predicted 10th and 90th percentiles of the error. A positive $a$ widens the range and a negative $a$ narrows it. The 50\% range is built in the same way from the 25th and 75th percentiles, with its own adjustment. These ranges reflect the model's own error conditional on weather, with one exception: forecast data. For live data using forecasted weather, the live model also adds the spread of estimates across the GFS and ECMWF ensemble forecasts to account for the additional unreliability introduced by weather forecasting. The accuracy of both ranges is assessed in Section~\ref{sec:uncertainty}.
+
+\subsection{Backtesting}\label{sec:ranges}
+\noindent A s
 
 \begin{table}[ht]
 \centering
@@ -330,7 +344,7 @@ Blend (production) & \MAEcombined \\
 \end{tabular}
 \end{table}
 
-\section{Forecast uncertainty}
+\section{Forecast uncertainty}\label{sec:uncertainty}
 % How wide a range around each week's estimate needs to be to contain the
 % actual figure 80% (and 50%) of the time, and whether it is honest.
 % Quantile regression \citep{koenker1978}, conformal calibration
