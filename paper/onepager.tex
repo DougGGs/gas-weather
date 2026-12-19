@@ -43,7 +43,7 @@ Over 17.6 million raw observations, aggregated to 881 weeks of 99 inputs (Octobe
   \item \textbf{Supply and exports:} gas rig count (Baker Hughes, via EIA) and weekly LNG export capacity (EIA).
   \item \textbf{Market and history:} past storage changes and levels, Henry Hub spot price, calendar effects.
 \end{itemize}
-Every input is timed to when it was actually published, so the backtest uses no information unavailable at the time.
+Inputs are lagged to reflect when they are published, and each estimate comes from a model fitted only on earlier weeks.
 
 \section{Method}
 \begin{itemize}
