@@ -51,7 +51,7 @@ Inputs are lagged to when they were published, and each estimate uses a model fi
   \item \textbf{Stage 2, XGBoost:} fitted to the ridge residuals to learn non-linear and seasonal effects.
   \item \textbf{Blend:} 50\% national model, 50\% sum of five regional models.
   \item \textbf{Ranges:} quantile models with conformal calibration give 80\% and 50\% ranges.
-  \item \textbf{Testing:} walk-forward, refitting each week on prior data only.
+  \item \textbf{Testing:} walk-forward, refitting every four weeks on prior data only.
 \end{itemize}
 
 \columnbreak
@@ -71,7 +71,7 @@ Sum of regional models & \MAEregions \\
 \begin{itemize}
   \item Average absolute weekly change: \MeanAbsChange\Bcf; typical miss: \MAEcombined\Bcf.
   \item Accuracy holds across seasons: \MAEcombinedWinter\Bcf{} in winter, \MAEcombinedSummer\Bcf{} in summer.
-  \item Blending national and regional models improves on either alone (Diebold--Mariano $p$ = \DMblendP).
+  \item Blending national and regional models improves on either alone (Diebold--Mariano $p$ = \DMblendP{} against the national model).
   \item 80\% range coverage of \CoverXQ\% and 50\% coverage of \CoverFiftyXQ\% across \RangeWeeks{} weeks.
   \item Hyperparameter tuning that looked better in-sample was rejected after it underperformed on unseen years.
 \end{itemize}
