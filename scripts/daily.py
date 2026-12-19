@@ -22,6 +22,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
+# Run by Task Scheduler under pythonw.exe (no console, so closing a window can't
+# kill the run). Then there is no stdout, and child processes must not open
+# their own console windows.
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 STEPS = ["data", "check", "nowcast", "ensemble"]
 
 
@@ -44,7 +52,7 @@ def main() -> int:
 
         def run(args: list[str]) -> subprocess.CompletedProcess:
             p = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace")
+                               encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
             log.write(p.stdout + p.stderr)
             log.flush()
             return p
