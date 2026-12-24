@@ -3,6 +3,7 @@
 \usepackage[margin=2.5cm]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{array}
+\usepackage{float}
 \usepackage{lmodern}
 \usepackage{microtype}
 \usepackage{amsmath,amssymb}
@@ -307,42 +308,102 @@ where $\hat{y}^{(r)}_t$ is the estimate for region $r$. The 50/50 weighting was 
 where $\hat{q}^{\,0.10}_t$ and $\hat{q}^{\,0.90}_t$ are the predicted 10th and 90th percentiles of the error. A positive $a$ widens the range and a negative $a$ narrows it. The 50\% range is built in the same way from the 25th and 75th percentiles, with its own adjustment. These ranges reflect the model's own error conditional on weather, with one exception: forecast data. For live data using forecasted weather, the live model also adds the spread of estimates across the GFS and ECMWF ensemble forecasts to account for the additional unreliability introduced by weather forecasting. The accuracy of both ranges is assessed in Section~\ref{sec:uncertainty}.
 
 \subsection{Backtesting}\label{sec:ranges}
-\noindent A
+\noindent To ensure the model performs strongly on unseen data, it undergoes a walk-forward backtest starting on 1 January 2016. The backtest is trained entirely on past data in four-week increments; for each four-week period, the model estimates the next four weeks of US EIA weekly storage change results, collects the residuals, and then refits the model based on the new observations. The process repeats from 1 January 2016 through to 13 November 2026, providing 568 estimates across 142 model refits. Refitting occurs on a monthly basis to save time; a single weekly observation does little to change the coefficients and refitting every week took a long time for the computer to execute.
 
-\begin{table}[ht]
-\centering
-\caption{Walk-forward accuracy of each stage, national model, \BTstart{} to \BTend{}.}
-\label{tab:stages}
-\begin{tabular}{lrr}
-\toprule
-Estimate & MAE (Bcf) & $R^2$ (\%) \\
-\midrule
-Five-year average & 31.36 & 78.1 \\
-Ridge only & 13.38 & 96.7 \\
-Ridge + XGBoost & 11.33 & 97.6 \\
-\bottomrule
-\end{tabular}
-\end{table}
+\vspace{1em} \noindent Backtest accuracy is measured with mean absolute error (MAE). MAE is the mean absolute miss across all 568 observations included in the backtest:
+\begin{equation}
+  \mathrm{MAE} = \frac{1}{N}\sum_{t=1}^{N}\left|\,y_t - \hat{y}_t\,\right|
+  \label{eq:mae}
+\end{equation}
+The metric both measures accuracy and stops positive and negative misses from averaging to zero. The backtest's mean absolute error is then compared to the five-year average, the national model alone, and the sum of regional models alone with a Diebold-Mariano test using Newey-West variances. The Diebold-Mariano test directly compares two sets of misses; the model and a comparable benchmark, judging each forecast's miss week-by-week. We perform four significance tests at the 5\% level; the blend against the five-year-average, the national model, and the sum of regional models respectively, and the two-stage regression against the ridge regression alone. The results of these tests are reported in Table~\ref{tab:dm} in Section~\ref{sec:results}.
 
 \section{Results}\label{sec:results}
 % Point accuracy vs benchmarks, with Diebold--Mariano tests
 % \citep{diebold1995} using Newey--West variances \citep{newey1987}.
 
+\noindent Over \BTweeks{} weeks of walk-forward testing, the blended estimate misses the reported storage change by \MAEcombined\Bcf{} on average, against \MAEfiveyr\Bcf{} for the five-year average. With weekly changes averaging \MeanAbsChange\Bcf{}, the model misses by around one-seventh of a typical week's movement. This section sets out the accuracy of each stage, tests whether the differences are statistically significant, and examines the major sources of error.
+
 \begin{table}[ht]
 \centering
-\caption{Walk-forward accuracy, \BTstart{} to \BTend{} (\BTweeks{} weeks).}
+\caption{Walk-forward accuracy, \BTstart{} to \BTend{} (\BTweeks{} weeks). Winter is November to March.}
 \label{tab:accuracy}
-\begin{tabular}{lr}
+\begin{tabular}{lrrrr}
 \toprule
-Estimate & MAE (Bcf) \\
+ & \multicolumn{3}{c}{MAE (Bcf)} & \\
+\cmidrule(lr){2-4}
+Estimate & All weeks & Winter & Summer & $R^2$ (\%) \\
 \midrule
-Five-year average & \MAEfiveyr \\
-National model & \MAEnational \\
-Sum of regional models & \MAEregions \\
-Blend (production) & \MAEcombined \\
+Five-year average & 31.36 & 49.85 & 18.60 & 78.1 \\
+Ridge only (national) & 13.38 & 15.01 & 12.26 & 96.7 \\
+Ridge + XGBoost (national) & 11.33 & 12.86 & 10.27 & 97.6 \\
+Sum of regional models & 11.27 & 12.51 & 10.40 & 97.6 \\
+\textbf{Blend} & \textbf{11.02} & \textbf{12.33} & \textbf{10.11} & \textbf{97.7} \\
 \bottomrule
 \end{tabular}
 \end{table}
+
+\noindent The results draw the following conclusions: First, simply taking the five-year average is relatively accurate; it accounts for 78\% of the total variance and misses by just 0.32 standard deviations on average. The ridge regression alone accounts for about 90\% of this reduction, reducing the mean average error from 31.36 Bcf to 13.38 Bcf. The machine learning element contributes the fine-tuning: introducing XGBoost reduces the mean absolute error by 15\% for both the national and regional models. The blended model performed the best across all three seasonal splits: winter, summer, and overall, achieving a 65\% error reduction against the five-year average. In terms of overall predictive power, all models performed well. Regular seasonality explains the bulk of the difference. The model's value lies in explaining the other 22\%.
+
+\vspace{1em} \noindent Seasonally, the all models perform far better in summer than in winter. This was expected; volatility is larger in winter and extreme cold spells tended to be an area of weakness in the backtest. Winter was also the area that saw the largest improvement; the finished blend achieved a 75\% error reduction for the winter months against a 46\% error in the summer. This is consistent with winter being generally harder to nowcast due to more variable weather sensitivity caused by heating demand and weather-related supply disruptions (well/pipeline freezes, etc.).
+
+\vspace{1em} \noindent The national and regional models performed almost identically and are not statistically different from one another in terms of error reduction, reaching the same number through a top-down and bottom-up approach. This is not surprising; they are trained on the same data using different methods. Because the models are built differently, their errors only partly overlap. Thus, averaging them can partially cancel out the individual error of each model.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{onepager_range_3y.png}
+
+\vspace{0.5em}
+\includegraphics[width=0.85\linewidth]{onepager_range_6m.png}
+\caption{Walk-forward estimates against the reported storage change, with calibrated 80\% and 50\% ranges: the last three years (top) and the last six months (bottom) to \BTend{}.}
+\label{fig:backtest}
+\end{figure}
+
+\vspace{1em} \noindent The charts above are snapshots of the model's backtest performance over the last 3 years and last 6 months respectively. The dark blue area represents a 50\% confidence interval, while the light blue represents an 80\% confidence interval. Red dots indicate variables outside of the 80\% window. Over the last 3 years and additionally the last 6 months, there have been fewer red dots than in prior years. This indicates that recent history has been relatively predictable compared to the past. The three largest misses in the last three years all came during cold snaps: 31 Jan 2025, 2 Jan 2026, and 20 Mar 2026.
+
+\vspace{1em} \noindent To confirm that error reductions were not simply due to chance, the main comparisons were tested using the Diebold-Mariano test on weekly absolute errors:
+
+\begin{table}[ht]
+\centering
+\caption{Diebold-Mariano tests on absolute errors, \BTstart{} to \BTend{} (\BTweeks{} weeks). A positive gain means the first model is more accurate. Standard errors are Newey--West with four lags; gains are computed from unrounded error.}
+\label{tab:dm}
+\begin{tabular}{lrrr}
+\toprule
+Comparison & MAE gain (Bcf) & $t$ & $p$ \\
+\midrule
+Blend vs five-year average & 20.34 & 11.09 & $<0.001$ \\
+Ridge + XGBoost vs ridge only (national) & 2.06 & 5.55 & $<0.001$ \\
+Blend vs national model & 0.31 & 2.18 & 0.029 \\
+Blend vs sum of regional models & 0.25 & 1.63 & 0.102 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent The table shows the results of four independent tests. First, the blend was tested against the five-year average, where the blend is a clear improvement. Second, we tested the two-stage model against a ridge regression alone. The test found significant evidence to reject the null that XGBoost does not improve accuracy against the ridge regression, justifying the inclusion of the machine learning component and the two-stage model. The last two tests compare the blend to the national and sum of regional models; The blended model is statistically more accurate than the national model at the 5\% level, but fails to reach significance against the sum of the regional models. This suggests that, while the blend is the top-performing model in backtesting, its edge over the regional model is too small to eliminate chance over 568 weeks. Despite this, the blend remains the top-performing model and still offers a statistical advantage over the national model, while the sum of the regional models does not.
+
+\vspace{1em} \noindent One must also separate statistical and practical significance; even the significant gain over the national model only increases accuracy by about 3\%. The blend functions more as a refinement than a major improvement over the model, and the results support this.
+
+\vspace{1em} \noindent \textbf{Regional Accuracy}
+
+\vspace{1em} \noindent The regional accuracy is shown below in Table~\ref{tab:regions}. 
+
+\begin{table}[H]
+\centering
+\caption{Regional model accuracy, \BTstart{} to \BTend{}. The final column is the MAE as a share of the average weekly change.}
+\label{tab:regions}
+\begin{tabular}{lrrrr}
+\toprule
+Region & \shortstack[r]{Model\\MAE (Bcf)} & \shortstack[r]{Five-year\\MAE (Bcf)} & \shortstack[r]{Average weekly\\change (Bcf)} & \shortstack[r]{Relative\\miss (\%)} \\
+\midrule
+Midwest & 3.29 & 8.15 & 27.6 & 12 \\
+East & 3.79 & 8.01 & 24.2 & 16 \\
+Mountain & 1.41 & 2.18 & 4.7 & 30 \\
+South Central & 7.70 & 16.48 & 22.9 & 34 \\
+Pacific & 2.15 & 3.88 & 5.4 & 40 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\vspace{1em} \noindent The model performs strongest in the Midwest and East with a relative miss of just 12 and 16\%. South Central is the largest individual contributor to model error, while Pacific has the largest miss relative to its size. The implications of these results are discussed further in Section~\ref{sec:discussion}.
 
 \section{Forecast uncertainty}\label{sec:uncertainty}
 % How wide a range around each week's estimate needs to be to contain the
@@ -350,23 +411,61 @@ Blend (production) & \MAEcombined \\
 % Quantile regression \citep{koenker1978}, conformal calibration
 % \citep{romano2019}, pinball loss and coverage.
 
-\begin{figure}[ht]
+This section addresses the accuracy of the forecast uncertainty ranges. As the years 2016 to 2018 are used to train the range model, it's scored on 410 weeks of data from 2019 onwards.
+
+\vspace{1em} \noindent A good range should have two properties. It should be both honest, containing the reported figure at the right frequency, and as narrow as possible, as wider ranges are less informative. Table~\ref{tab:coverage} shows how often each range contained the reported figure. The initial ranges were too narrow, containing the target data only 74.1\% and 45.6\% of the time against targets of 80\% and 50\%. To correct this, the model undergoes a conformal calibration. This works by adjusting backwards using the past 2 years of data (104 observations) and increasing or decreasing the range by $\alpha$ such that the data before contained as close to 80\% (or 50\%) as possible. The calibration brought coverage to \CoverXQ\% and \CoverFiftyXQ\%.
+
+\begin{table}[H]
 \centering
-\includegraphics[width=\linewidth]{backtest_range.png}
-\caption{Backtest estimates with their calibrated 80\% and 50\% ranges.}
-\label{fig:range}
-\end{figure}
+\caption{Share of weeks in which the reported figure fell inside each range, 2019 to \BTend{} (\RangeWeeks{} weeks).}
+\label{tab:coverage}
+\begin{tabular}{lrrr}
+\toprule
+Range & Target (\%) & Before calibration (\%) & After calibration (\%) \\
+\midrule
+80\% & 80 & 74.1 & \CoverXQ \\
+50\% & 50 & 45.6 & \CoverFiftyXQ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent The calibrated ranges are compared with two alternatives: a seasonal range built from past misses within six weeks of the same time of year, and a linear quantile regression. Each is scored by pinball loss, the standard measure for quantile forecasts, which penalises a range both for missing the outcome and for being wider than necessary; lower is better.
+
+\begin{table}[H]
+\centering
+\caption{Calibrated range methods, 2019 to \BTend{} (\RangeWeeks{} weeks).}
+\label{tab:rangemethods}
+\begin{tabular}{lrrr}
+\toprule
+Method & Pinball loss & 80\% coverage (\%) & Average 80\% width (Bcf) \\
+\midrule
+Seasonal & \PinballSeas & \CoverSeas & \WidthSeas \\
+Linear quantile & \PinballLQ & \CoverLQ & \WidthLQ \\
+XGBoost quantile (used) & \PinballXQ & \CoverXQ & \WidthXQ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent Both model-based ranges outperform the seasonal range (Diebold--Mariano $p$~\PinballXQP{} for the XGBoost model), achieving similar coverage with ranges around 7\% narrower. The linear and XGBoost quantile models perform almost identically.
+
+\vspace{1em} \noindent The ranges are well calibrated on average but adapt only weakly to individual weeks: the correlation between a week's range width and the size of its miss is around 0.1. Most of the improvement over the seasonal range therefore comes from narrower ranges overall, rather than from identifying which weeks will be hard to call. The intervals could be improved by calibrating winter ans summer weeks separately to address seasonal imbalances in coverage or introducing a flagging system for weeks where prediction error is typically larger.
 
 \section{What did not work}\label{sec:didnotwork}
 % Tuning that overfit (national MAE \TuneNatCurrent{} vs \TuneNatTuned{} on
 % unseen years, $p$ \TuneNatP), the blend-weight puzzle \citep{smith2009},
 % dropped features.
 
+This section describes approaches that were trialled and rejected from the final methodology. These include three features that were cut from the final model and one feature that was kept in but demonstrated weak results.
+
+\subsection{Rejected: Tuning XGBoost settings}
+
+The existing settings were chosen intentionally to be conservative while remaining suitable to use on a dataset of this scale (Table~\ref{tab:xgbparams}). To test whether they could be improved, 40 random combinations of settings were tested against the originals, each scored by walk-forward accuracy between 2016 and 2018. The best combination improved the national model's MAE from 10.60 to 10.45\Bcf{} over this period; an improvement, but not a statistically significant one. On weeks from 2019 onwards, the tuned settings were less accurate for every estimate with the national model's MAE rising from from 11.57 to 12.03\Bcf{} (Diebold--Mariano $p = 0.03$), and the blend's from 11.15 to 11.31\Bcf{}. The gain was consistent with overfitting between 2016 and 2018, so the tuned settings were ultimately discarded.
+
 \section{Live test (in progress)}
 % Targets fixed in advance (paper/live_test_preregistration.md, tag
 % live-test-v1), the interim weeks so far, where to follow it.
 
-\section{Discussion}
+\section{Discussion}\label{sec:discussion}
 % Market relevance: does the surprise vs our estimate move UNG on release
 % day? No proven edge, and why (consensus is closer). Then limitations.
 
