@@ -307,7 +307,7 @@ where $\hat{y}^{(r)}_t$ is the estimate for region $r$. The 50/50 weighting was 
 \end{equation}
 where $\hat{q}^{\,0.10}_t$ and $\hat{q}^{\,0.90}_t$ are the predicted 10th and 90th percentiles of the error. A positive $a$ widens the range and a negative $a$ narrows it. The 50\% range is built in the same way from the 25th and 75th percentiles, with its own adjustment. These ranges reflect the model's own error conditional on weather, with one exception: forecast data. For live data using forecasted weather, the live model also adds the spread of estimates across the GFS and ECMWF ensemble forecasts to account for the additional unreliability introduced by weather forecasting. The accuracy of both ranges is assessed in Section~\ref{sec:uncertainty}.
 
-\subsection{Backtesting}\label{sec:ranges}
+\subsection{Backtesting}\label{sec:walkforward}
 \noindent To ensure the model performs strongly on unseen data, it undergoes a walk-forward backtest starting on 1 January 2016. The backtest is trained entirely on past data in four-week increments; for each four-week period, the model estimates the next four weeks of US EIA weekly storage change results, collects the residuals, and then refits the model based on the new observations. The process repeats from 1 January 2016 through to 13 November 2026, providing 568 estimates across 142 model refits. Refitting occurs on a monthly basis to save time; a single weekly observation does little to change the coefficients and refitting every week took a long time for the computer to execute.
 
 \vspace{1em} \noindent Backtest accuracy is measured with mean absolute error (MAE). MAE is the mean absolute miss across all 568 observations included in the backtest:
