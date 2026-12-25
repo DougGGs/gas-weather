@@ -64,8 +64,7 @@ def _download(y, h, refresh: bool):
     print(f"  grid {y} {h}")
     for attempt in range(4):
         try:
-            r = requests.get(URL.format(y=y, h=h), timeout=300,
-                             headers={"User-Agent": "Mozilla/5.0 (research script)"})
+            r = requests.get(URL.format(y=y, h=h), timeout=300)
             r.raise_for_status()
             path.write_bytes(r.content)
             return path
