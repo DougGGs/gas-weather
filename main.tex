@@ -561,4 +561,142 @@ This paper sought to answer to what extent free data could nowcast US natural ga
 \section{Reproducing the results}
 % Repository, commands, data sources.
 
+\noindent The code, the saved backtest results and the log of live estimates are available at \url{https://github.com/DougGGs/gas-weather}. All of the data is free, and no API keys or paid accounts are needed. Steps 1 and 2 check the reported figures against the saved weekly estimates and take a few minutes. Steps 3 to 6 rebuild the results from the raw data, which takes around an hour on a fast desktop computer. Steps 7 and 8 cover the XGBoost settings test and the live test. Table~\ref{tab:resultsmap} lists the command and file behind each result.
+
+\begin{enumerate}
+    \item \textbf{Install the project.} This needs Git, Python 3.12 (the version used here) and about 2\,GB of free disk space.
+\begin{verbatim}
+git clone https://github.com/DougGGs/gas-weather.git
+cd gas-weather
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+\end{verbatim}
+    The last command installs the exact package versions used in this paper. Run all later commands from this folder. In those commands, \texttt{python} means the copy just installed: \verb|.venv\Scripts\python| on Windows, or \verb|.venv/bin/python| on macOS and Linux.
+
+    \item \textbf{Check the reported figures.} The repository includes the estimate and range for every week of the backtest, so this step needs no downloads and fits no models. Save the listing at the end of this appendix as \path{check_tables.py} in the project folder, then run:
+\begin{verbatim}
+python check_tables.py
+python scripts/paper_numbers.py
+python scripts/onepager_figures.py
+\end{verbatim}
+    The first command recalculates Tables~\ref{tab:accuracy} and~\ref{tab:dm}. The second recalculates the headline figures and Table~\ref{tab:rangemethods}, and writes them to \path{paper/numbers.tex}. The third redraws Figure~\ref{fig:backtest} in the \path{outputs} folder.
+
+    \item \textbf{Download the data.}
+\begin{verbatim}
+python run.py data
+\end{verbatim}
+    This downloads the sources in Table~\ref{tab:sources} (about 800\,MB, mostly hourly grid data) and combines them into one table with a row for each week, \path{data/processed/weekly_table.parquet}. Allow at least half an hour. Completed downloads are kept, so if the command stops, for example because the weather service limits free requests, running it again later continues from where it stopped.
+
+    \item \textbf{Match the sample period.} The code uses every week published so far. To keep only the weeks used in this paper, run the following in Python:
+\begin{verbatim}
+import pandas as pd
+table = "data/processed/weekly_table.parquet"
+pd.read_parquet(table)[:"2026-11-13"].to_parquet(table)
+\end{verbatim}
+
+    \item \textbf{Re-run the backtest.} These commands overwrite the saved results, so copy the \path{outputs} folder first. Run them in this order, as each one uses the results of the one before:
+\begin{verbatim}
+python run.py backtest
+python run.py regional
+python run.py range
+\end{verbatim}
+    The first runs the national model and the input tests in Section~\ref{sec:didnotwork}, the second runs the regional models and the blend, and the third builds the forecast ranges. They take roughly 15, 6 and 1 minutes on a 32-thread desktop computer.
+
+    \item \textbf{Compare the results.} Repeat the commands in step 2. The new figures should be close to those reported, but not identical, for two reasons. First, the sources update their data over time, and small changes in the inputs can alter individual trees. Second, XGBoost's random sampling of weeks depends on the number of processor threads. The reported results used 32, which can be matched by changing \texttt{n\_jobs=-1} to \texttt{n\_jobs=32} in \path{nowcast/config.py} and \path{nowcast/uncertainty.py}. As a guide, repeating the backtest on 30 December 2026 with updated data and four threads gave an MAE of 11.08\Bcf{} for the blend, against 11.02\Bcf{} reported, and 11.50\Bcf{} for the national model, against 11.33\Bcf{}. The blend's weekly estimates moved by 0.9\Bcf{} on average and by 4.0\Bcf{} at most, and every comparison in Table~\ref{tab:dm} kept the same conclusion.
+
+    \item \textbf{Repeat the XGBoost settings test (optional).} This takes about half an hour:
+\begin{verbatim}
+python scripts/tune_xgb.py
+\end{verbatim}
+
+    \item \textbf{Check the live test.} Live estimates cannot be recreated afterwards, because they depend on the weather forecasts and data available on the day. Instead, each daily run adds its estimates to \path{outputs/nowcast_log.csv} with the time they were made, and saves the file to the repository, so the commit history shows that they came before the EIA's figure. The rules are in \path{paper/live_test_preregistration.md} and were fixed at the tag \texttt{live-test-v1}. To compare every logged estimate with the reported figure, run:
+\begin{verbatim}
+python run.py check
+\end{verbatim}
+    Only one estimate per week is scored: the last one logged before 14:00 UTC on the day of the EIA's release. Use the current version of the code rather than the tagged one, as the EIA now refuses the tagged version's grid downloads. The model itself has not changed since the tag, which can be confirmed with:
+\begin{verbatim}
+git diff live-test-v1 HEAD -- nowcast run.py
+\end{verbatim}
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Where each result comes from. The files are in the \texttt{outputs} folder.}
+\label{tab:resultsmap}
+\begin{tabular}{lll}
+\toprule
+Result & Command & File \\
+\midrule
+Tables~\ref{tab:accuracy} and~\ref{tab:dm} & \texttt{run.py backtest} & \path{backtest_predictions.csv} \\
+ & \texttt{run.py regional} & \path{backtest_combined.csv} \\
+Table~\ref{tab:regions} & \texttt{run.py regional} & \path{regional_scores.csv} \\
+Figure~\ref{fig:backtest} & \texttt{run.py range} & \path{range_backtest.csv} \\
+Tables~\ref{tab:coverage} and~\ref{tab:rangemethods} & \texttt{run.py range} & \path{range_scores.csv} \\
+Input tests, Section~\ref{sec:didnotwork} & \texttt{run.py backtest} & \path{feature_ablation.csv} \\
+XGBoost settings, Section~\ref{sec:didnotwork} & \path{scripts/tune_xgb.py} & \path{xgb_tuning_test.csv} \\
+Live test & \texttt{run.py nowcast} & \path{nowcast_log.csv} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Data sources.}
+\label{tab:sources}
+\begin{tabular}{>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{5.7cm}}
+\toprule
+Data & Source & Series or file \\
+\midrule
+Gas in storage, US & EIA & \path{NW2_EPG0_SWO_R48_BCF} \\
+Gas in storage, five regions & EIA & As above, with \path{R31} to \path{R35} in place of \path{R48} \\
+Henry Hub spot price & EIA & \path{RNGWHHD} \\
+Gas rig count & Baker Hughes, via EIA & \path{E_ERTRRG_XR0_NUS_C} \\
+Gas use by state (city weights) & EIA & \path{NG_CONS_SUM_A_EPG0_VRS_MMCF_A}, and the same with \path{VCS} and \path{VEU} \\
+Power generation and demand & EIA-930 Hourly Electric Grid Monitor & Six-month \path{BALANCE} files, from July 2018 \\
+LNG ship capacity & EIA Natural Gas Weekly Update, then the Weekly Natural Gas Storage Report Supplement & Weekly web pages, from 2016 \\
+Weather, 24 cities & Open-Meteo historical and forecast APIs & Daily mean temperature, maximum wind speed and solar radiation \\
+Ensemble forecasts (live only) & Open-Meteo ensemble API & GFS and ECMWF \\
+Nuclear outages (tested, not used) & US Nuclear Regulatory Commission & Daily Power Reactor Status Reports \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\vspace{1em} \noindent \textbf{Listing: \texttt{check\_tables.py}}
+{\small
+\begin{verbatim}
+import pandas as pd
+from nowcast.models import dm_test
+
+def load(name):
+    return pd.read_csv("outputs/" + name, index_col=0, parse_dates=True)
+
+nat = load("backtest_predictions.csv")
+bt = load("backtest_combined.csv")
+y = bt["actual"]
+winter = y.index.month.isin([11, 12, 1, 2, 3])
+estimates = {
+    "Five-year average": nat["seasonal_naive"],
+    "Ridge only": nat["ridge"],
+    "National": bt["national"],
+    "Sum of regions": bt["regions_sum"],
+    "Blend": bt["combined"],
+}
+errors = {name: est - y for name, est in estimates.items()}
+
+# Accuracy: MAE for all weeks, winter and summer, then R-squared (%)
+for name, e in errors.items():
+    r2 = 1 - (e**2).sum() / ((y - y.mean())**2).sum()
+    maes = [x.abs().mean() for x in (e, e[winter], e[~winter])]
+    print(name, *(f"{m:.2f}" for m in maes), f"{100 * r2:.1f}")
+
+# Diebold-Mariano tests: MAE gain, t and p
+for a, b in [("Five-year average", "Blend"), ("Ridge only", "National"),
+             ("National", "Blend"), ("Sum of regions", "Blend")]:
+    test = dm_test(errors[a], errors[b])
+    print(b, "vs", a, *(f"{test[k]:.3f}" for k in ("mae_gain", "t", "p")))
+\end{verbatim}
+}
+
 \end{document}
