@@ -10,7 +10,7 @@ Note: EIA revises these figures; the backtest uses today's revised values,
 which is slightly kinder than what was available in real time.
 """
 import time
-from datetime import date
+from datetime import date, datetime, timedelta
 
 import pandas as pd
 import requests
@@ -55,10 +55,18 @@ def _halves():
 
 
 def _download(y, h, refresh: bool):
+    """Path to one six-month file, or None if EIA hasn't published it yet."""
     path = GRID_DIR / f"EIA930_BALANCE_{y}_{h}.csv"
     today = date.today()
     current = (y, h) == (today.year, "Jan_Jun" if today.month <= 6 else "Jul_Dec")
-    stale = current and (time.time() - path.stat().st_mtime > 12 * 3600) if path.exists() else True
+    if path.exists():
+        saved = path.stat().st_mtime
+        # A finished half keeps refreshing until two weeks after it ends: its last days arrive late.
+        end = datetime(y, 6, 30) if h == "Jan_Jun" else datetime(y, 12, 31)
+        settled = saved > (end + timedelta(days=14)).timestamp()
+        stale = not settled and time.time() - saved > 12 * 3600
+    else:
+        stale = True
     if path.exists() and not stale and not refresh:
         return path
     print(f"  grid {y} {h}")
@@ -66,6 +74,15 @@ def _download(y, h, refresh: bool):
         try:
             r = requests.get(URL.format(y=y, h=h), timeout=300)
             r.raise_for_status()
+            # For a file that doesn't exist, EIA sends a web page with status 200.
+            if b"Balancing Authority" not in r.content[:200]:
+                if path.exists():
+                    print("    EIA sent no data: keeping the saved copy")
+                    return path
+                if current:
+                    print("    not published yet: skipped")
+                    return None
+                raise requests.RequestException("not a data file")
             path.write_bytes(r.content)
             return path
         except requests.RequestException as e:
@@ -103,7 +120,8 @@ def _daily(path) -> pd.DataFrame:
 
 def load_weekly(refresh: bool = False) -> pd.DataFrame:
     print("Grid (EIA-930):")
-    daily = pd.concat([_daily(_download(y, h, refresh)) for y, h in _halves()]).sort_index()
+    paths = [_download(y, h, refresh) for y, h in _halves()]
+    daily = pd.concat([_daily(p) for p in paths if p is not None]).sort_index()
     daily = daily[~daily.index.duplicated(keep="last")]
     # Drop trailing days that are still filling in (far fewer reports than usual).
     typical = daily["n_ba_hours"].rolling(28, min_periods=7).median()
