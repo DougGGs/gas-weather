@@ -1,3 +1,2 @@
 week_ending,weather_days,forecast_days,grid_model,seasonal_naive,ridge,xgb,national,region_East,region_Midwest,region_South Central,region_Mountain,region_Pacific,regions_sum,combined,p10,p25,p75,p90
-2026-12-25,7,0,True,-83.8,-66.7,-62.8,-66.3,-18.7,-28.6,-0.5,-5.5,-6.3,-59.7,-63.0,-82.1,-75.2,-60.8,-51.5
-2027-01-01,7,3,False,-93.6,-94.4,-79.3,-84.4,-31.8,-34.8,-21.4,-3.6,-2.8,-94.5,-89.4,-112.7,-104.9,-88.7,-76.4
+2027-01-01,7,2,False,-93.6,-107.4,-89.5,-100.6,-33.3,-37.1,-23.3,-5.0,-3.3,-102.0,-101.3,-123.0,-117.4,-99.2,-88.7
